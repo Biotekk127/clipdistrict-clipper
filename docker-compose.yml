@@ -1,0 +1,12 @@
+# ClipDistrict Clipper. Start with:  sh start.sh   (or: docker compose up -d --build)
+name: clipdistrict-clipper
+services:
+  clipper:
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8000"   # only reachable from this computer
+    volumes:
+      - ./data:/data                     # your videos, clips and the speech model live here
+    environment:
+      AUTO_UPDATE_DOWNLOADER: "1"
+    restart: unless-stopped

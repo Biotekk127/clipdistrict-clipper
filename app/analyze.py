@@ -1,0 +1,385 @@
+"""Find the best moments without any paid AI.
+
+Signals, scored per second of the video:
+- loud:   how loud this moment is compared with the rest of the video
+- spike:  a sudden jump in volume (shouting, laughing, screaming)
+- speech: fast talking / back-and-forth (from the transcript)
+- hype:   reaction words ("no way", "bro", "oh my god", laughing...)
+- scene:  lots of cuts/action on screen
+- heat:   YouTube's "most replayed" graph, when the video has one
+"""
+from __future__ import annotations
+
+import math
+import re
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from app.media import FFMPEG
+
+HYPE_PHRASES = [
+    "no way", "oh my god", "oh my gosh", "what the", "let's go", "lets go", "are you serious", "you're joking",
+    "are you kidding", "holy", "oh no", "run run", "get out", "shut up", "i'm dead", "im dead", "i can't",
+    "what just happened", "did you see", "look at", "watch this", "bro", "dude", "yo ", "wait", "crazy",
+    "insane", "unbelievable", "haha", "hahaha", "lol", "lmao", "cops", "police", "chase", "shoot", "go go",
+    "help", "oh shit", "what?!", "nah", "bruh", "sheesh", "clip that", "clip it",
+]
+SWEARS = re.compile(r"\b(fuck\w*|shit\w*|damn|hell|bitch\w*|ass)\b", re.I)
+
+
+def loudness_per_second(src: Path, lo: float, hi: float) -> np.ndarray:
+    """Loudest half-second (dBFS) in each second, streamed so long VODs don't fill memory."""
+    rate, hop = 8000, 4000
+    cmd = [FFMPEG, "-hide_banner", "-v", "error", "-ss", f"{lo:.3f}", "-t", f"{hi - lo:.3f}", "-i", str(src),
+           "-vn", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    vals: list[float] = []
+    assert proc.stdout
+    while True:
+        buf = proc.stdout.read(hop * 2)
+        if not buf:
+            break
+        x = np.frombuffer(buf[: len(buf) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(x * x))) if x.size else 0.0
+        vals.append(20 * math.log10(max(rms, 1e-5)))
+    proc.wait()
+    n = max(1, math.ceil(hi - lo))
+    halves = np.array(vals or [-100.0], dtype=np.float32)
+    if halves.size % 2:
+        halves = np.append(halves, halves[-1])
+    per_sec = halves.reshape(-1, 2).max(axis=1)
+    out = np.full(n, -100.0, dtype=np.float32)
+    out[: min(n, per_sec.size)] = per_sec[:n]
+    return out
+
+
+def scene_changes(src: Path, lo: float, hi: float) -> list[float]:
+    """Cut times, decoding only keyframes so it stays fast on multi-hour VODs."""
+    cmd = [FFMPEG, "-hide_banner", "-nostats", "-skip_frame", "nokey", "-ss", f"{lo:.3f}", "-t", f"{hi - lo:.3f}",
+           "-i", str(src), "-an", "-sn", "-vf", "scale=160:-2,select='gt(scene\\,0.30)',showinfo", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return [lo + float(m) for m in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+
+
+def _rank(x: np.ndarray) -> np.ndarray:
+    if x.size < 2:
+        return np.zeros_like(x)
+    order = x.argsort(kind="stable")
+    r = np.empty(x.size, dtype=np.float32)
+    r[order] = np.arange(x.size, dtype=np.float32)
+    return r / (x.size - 1)
+
+
+def _smooth(x: np.ndarray, width: int) -> np.ndarray:
+    if width <= 1 or x.size == 0:
+        return x
+    k = np.ones(width, dtype=np.float32) / width
+    return np.convolve(x, k, mode="same")
+
+
+def _norm(x: np.ndarray, pct: float = 95) -> np.ndarray:
+    top = float(np.percentile(x, pct)) if x.size else 0.0
+    return np.clip(x / top, 0, 1) if top > 0 else np.zeros_like(x)
+
+
+def hype_hits(text: str) -> list[str]:
+    t = " " + re.sub(r"\s+", " ", text.lower()) + " "
+    hits = [p for p in HYPE_PHRASES if p in t]
+    hits += [m.group(0).lower() for m in SWEARS.finditer(text)]
+    if text.count("!") >= 1:
+        hits.append("!")
+    return hits
+
+
+def build_signals(db: np.ndarray, lo: float, transcript: dict | None, scenes: list[float],
+                  heatmap: list[dict] | None) -> dict[str, np.ndarray]:
+    n = db.size
+    t = np.arange(n, dtype=np.float32)
+    audible = db > -55
+    loud = _rank(db) * audible
+    baseline = np.array([np.median(db[max(0, i - 12): max(1, i - 2)]) for i in range(n)], dtype=np.float32)
+    spike = np.clip((db - baseline) / 15.0, 0, 1) * audible
+
+    speech = np.zeros(n, dtype=np.float32)
+    hype = np.zeros(n, dtype=np.float32)
+    voice = np.zeros(n, dtype=np.float32)
+    if transcript:
+        for seg in transcript.get("segments", []):
+            for w in seg.get("words") or []:
+                i = int(w["start"] - lo)
+                if 0 <= i < n:
+                    speech[i] += 1
+                    voice[i] = 1
+            hits = hype_hits(seg.get("text", ""))
+            if hits:
+                i0, i1 = int(seg["start"] - lo), int(math.ceil(seg["end"] - lo))
+                hype[max(0, i0): max(0, min(n, i1 + 1))] += len(hits)
+        speech = _norm(_smooth(speech, 5))
+        hype = 1 - np.exp(-_smooth(hype, 5))
+    # The streamer reacting: a loud jump or reaction words *while someone is talking*. Game explosions with
+    # nobody talking don't count, so clips centre on the person, not the game.
+    voice_near = np.clip(_smooth(voice, 3) * 3, 0, 1)
+    react = np.clip(np.maximum(spike, 0.8 * hype) * voice_near, 0, 1) if transcript else np.zeros(n, np.float32)
+
+    scene = np.zeros(n, dtype=np.float32)
+    for s in scenes:
+        i = int(s - lo)
+        if 0 <= i < n:
+            scene[i] += 1
+    scene = _norm(_smooth(scene, 7))
+
+    heat = None
+    if heatmap:
+        heat = np.zeros(n, dtype=np.float32)
+        for h in heatmap:
+            i0, i1 = int(h["start"] - lo), int(math.ceil(h["end"] - lo))
+            if i1 > 0 and i0 < n:
+                heat[max(0, i0): min(n, i1)] = h["value"]
+        heat = heat if heat.max() > 0 else None
+    return {"t": t, "db": db, "loud": loud, "spike": spike, "speech": speech, "hype": hype, "scene": scene,
+            "heat": heat, "react": react.astype(np.float32)}
+
+
+FOCUS = ("streamer", "action")
+SIGNALS = ("react", "hype", "speech", "spike", "loud", "scene")
+
+
+def weights(has_transcript: bool, has_heat: bool, focus: str = "streamer",
+            tune: dict[str, float] | None = None) -> dict[str, float]:
+    """How much each signal counts. 'streamer' (default): the person reacting and talking matters most.
+    'action': big in-game moments. tune = multipliers learned from the user's 👍/👎 ratings."""
+    if focus == "action":
+        w = {"react": 0.0, "loud": 0.20, "spike": 0.28, "speech": 0.16, "hype": 0.21, "scene": 0.15}
+    else:
+        w = {"react": 0.30, "hype": 0.24, "speech": 0.20, "spike": 0.10, "loud": 0.10, "scene": 0.06}
+    if not has_transcript:
+        w = {"react": 0.0, "loud": 0.32, "spike": 0.45, "speech": 0.0, "hype": 0.0, "scene": 0.23}
+    if tune:
+        w = {k: v * float(tune.get(k, 1.0)) for k, v in w.items()}
+        total = sum(w.values()) or 1.0
+        w = {k: v / total for k, v in w.items()}
+    if has_heat:
+        w = {k: v * 0.6 for k, v in w.items()} | {"heat": 0.4}
+    return w
+
+
+REASONS = {
+    "react": "Streamer reacting (shouting or laughing while talking)",
+    "heat": "One of the most replayed parts of the video",
+    "spike": "Sudden loud reaction (shouting or laughing)",
+    "loud": "High-energy audio",
+    "speech": "Fast back-and-forth talking",
+    "hype": "Reaction words",
+    "scene": "Lots of action on screen",
+}
+
+
+def speech_units(segs: list[dict], db: np.ndarray, lo: float, hi: float) -> list[tuple[float, float, str]]:
+    """Stretches of talking, as (start, end, text). From the transcript when there is one, otherwise from
+    the volume: anything clearly above the quiet background counts as someone talking or something happening."""
+    if segs:
+        return [(float(s["start"]), float(s["end"]), s.get("text", "")) for s in segs if s["end"] > s["start"]]
+    n = db.size
+    if n == 0:
+        return []
+    floor = float(np.percentile(db, 20))
+    active = (db > max(floor + 6, -55)).astype(np.int8)
+    # Join runs separated by less than a second; each run becomes a unit.
+    units, i = [], 0
+    while i < n:
+        if active[i]:
+            j = i
+            while j + 1 < n and (active[j + 1] or (j + 2 < n and active[j + 2])):
+                j += 1
+            units.append((lo + i, lo + j + 1, ""))
+            i = j + 1
+        else:
+            i += 1
+    # Split very long runs (constant noise) into 6-second pieces so windows can still start inside them.
+    out = []
+    for a, b, t in units:
+        while b - a > 12:
+            out.append((a, a + 6, t))
+            a += 6
+        out.append((a, b, t))
+    if not out:  # silent video: plain 5-second blocks
+        out = [(lo + k, min(hi, lo + k + 5), "") for k in range(0, int(hi - lo), 5)]
+    return out
+
+
+STARTS_MID_THOUGHT = re.compile(r"^\s*(and|but|so|because|cause|or|then|which|that)\b", re.I)
+
+
+def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None,
+               count: int, mn: float, mx: float, focus: str = "streamer",
+               tune: dict[str, float] | None = None) -> list[dict]:
+    """Pick whole conversations, not just the loudest seconds.
+
+    Every candidate clip starts where someone starts talking after a pause and ends where an exchange
+    finishes, so nothing is cut off mid-sentence or mid-conversation. Candidates are then scored on:
+    how strong the moment is, a clean pause before and after, something happening in the first seconds
+    (the hook), the big moment landing in the second half (the payoff), little dead air, and a length
+    around 25-45 seconds that people watch to the end."""
+    n = sig["db"].size
+    has_t = bool(transcript and transcript.get("segments"))
+    w = weights(has_t, sig.get("heat") is not None, focus, tune)
+    score = sum(w[k] * sig[k] for k in w).astype(np.float32)
+    segs = transcript["segments"] if has_t else []
+    streamer = focus != "action" and has_t
+    units = speech_units(segs, sig["db"], lo, hi)
+    if focus == "action" and segs:  # game moments can happen with nobody talking: add loud stretches too
+        sound = [u for u in speech_units([], sig["db"], lo, hi)
+                 if not any(u[0] < s["end"] and u[1] > s["start"] for s in segs)]
+        units = sorted(units + sound)
+    if not units:
+        return []
+    talk = np.zeros(n, dtype=np.float32)  # 1 where someone is talking / something audible happens
+    for a, b, _ in units:
+        talk[max(0, int(a - lo)): max(0, min(n, int(math.ceil(b - lo))))] = 1
+    csum = np.concatenate([[0.0], np.cumsum(score)])
+    tsum = np.concatenate([[0.0], np.cumsum(talk)])
+    pref = min(mx, max(mn, 32.0))
+
+    cands = []
+    for i, (a, _, text_a) in enumerate(units):
+        gap_before = a - units[i - 1][1] if i > 0 else 3.0
+        start = max(lo, a - min(0.25, max(0.0, gap_before / 2)))
+        for j in range(i, len(units)):
+            b = units[j][1]
+            gap_after = units[j + 1][0] - b if j + 1 < len(units) else 3.0
+            end = min(hi, b + min(0.5, max(0.1, gap_after / 2)))
+            dur = end - start
+            if dur > mx:
+                break
+            if dur < mn:
+                continue
+            i0, i1 = int(start - lo), min(n, max(int(start - lo) + 1, int(end - lo)))
+            win = score[i0:i1]
+            k = min(5, win.size)
+            top = float(np.partition(win, -k)[-k:].mean())
+            mean = float((csum[i1] - csum[i0]) / (i1 - i0))
+            base = 0.5 * mean + 0.5 * top
+            peak_pos = (int(np.argmax(win)) + 0.5) / win.size
+            dead = 1 - float((tsum[i1] - tsum[i0]) / (i1 - i0))
+            hook = float(score[i0:min(i1, i0 + 3)].max()) / (top + 1e-6)
+            bonus = 0.07 * min(1.0, gap_before / 1.2) + 0.07 * min(1.0, gap_after / 1.2)
+            bonus += 0.05 * min(1.0, hook)                                   # something happens right away
+            # payoff: the big moment lands after a short setup, with the reaction/aftermath still in the clip
+            if streamer:
+                bonus += 0.06 if 0.2 <= peak_pos <= 0.7 else (-0.06 if peak_pos > 0.8 else 0.0)
+            else:
+                bonus += 0.05 if 0.3 <= peak_pos <= 0.9 else (-0.03 if peak_pos > 0.95 else 0.0)
+            bonus -= (0.35 if streamer else 0.25) * max(0.0, dead - 0.2)       # dead air / nobody talking
+            bonus -= 0.05 * min(1.0, ((dur - pref) / 25.0) ** 2)              # length people finish
+            last_text = units[j][2].strip()
+            if last_text.endswith("?"):
+                bonus -= 0.06    # a question with the answer cut off
+            if STARTS_MID_THOUGHT.match(text_a or ""):
+                bonus -= 0.04    # starts in the middle of a thought
+            cands.append({"start": round(start, 2), "end": round(end, 2), "score": base + bonus, "base": base,
+                          "peak": lo + i0 + int(np.argmax(win)), "dead": dead})
+
+    chosen: list[dict] = []
+    for c in sorted(cands, key=lambda c: -c["score"]):
+        if all(c["end"] + 2 <= o["start"] or c["start"] >= o["end"] + 2 for o in chosen):
+            chosen.append(c)
+        if len(chosen) >= count:
+            break
+
+    means = {k: float(sig[k].mean()) if sig.get(k) is not None else 0.0 for k in w}
+    for c in chosen:
+        i0, i1 = int(c["start"] - lo), max(int(c["start"] - lo) + 1, int(c["end"] - lo))
+        # Describe the clip by its strongest stretch (the 8 best seconds), not the calm build-up around it.
+        peak_idx = i0 + np.argsort(-score[i0:i1], kind="stable")[:8]
+        reasons = []
+        for k in sorted(w, key=lambda k: -w[k]):
+            if w[k] == 0:
+                continue
+            m = float(sig[k][peak_idx].mean())
+            if m > 0.35 and m > 1.4 * max(means[k], 0.05):
+                reasons.append(REASONS[k])
+        words_in = [s for s in segs if s["end"] > c["start"] and s["start"] < c["end"]]
+        hits: list[str] = []
+        for s in words_in:
+            hits += [h for h in hype_hits(s["text"]) if h != "!"]
+        if hits and REASONS["hype"] in reasons:
+            uniq = list(dict.fromkeys(h.strip() for h in hits))[:3]
+            reasons[reasons.index(REASONS["hype"])] = "Reaction words: " + ", ".join(f'"{u}"' for u in uniq)
+        if has_t and len(words_in) >= 2:
+            reasons.append("Whole conversation, not cut off" if len(words_in) >= 3 else "Complete exchange")
+        c["reasons"] = reasons[:4] or ["Strongest moment found in this part of the video"]
+        c["quote"] = best_quote(words_in, lo, sig)
+        c["score"] = round(max(1.0, min(99.0, 100 * c["score"] / 0.85)), 0)
+        c["duration"] = round(c["end"] - c["start"], 2)
+        c["zooms"] = zoom_moments(sig, lo, c["start"], c["end"], transcript)
+        c["features"] = clip_features(sig, lo, c["start"], c["end"])
+        c.pop("base", None)
+        c.pop("dead", None)
+    return sorted(chosen, key=lambda c: -c["score"])
+
+
+def clip_features(sig: dict, lo: float, start: float, end: float) -> dict[str, float]:
+    """What a clip is made of (average of each signal over its strongest 10 seconds). Stored with each clip
+    so the user's 👍/👎 ratings can teach the picker what they find clippable."""
+    n = sig["db"].size
+    i0, i1 = max(0, int(start - lo)), min(n, max(int(start - lo) + 1, int(end - lo)))
+    out = {}
+    for k in SIGNALS:
+        if sig.get(k) is None:
+            continue
+        win = np.sort(sig[k][i0:i1])[::-1][:10]
+        out[k] = round(float(win.mean()) if win.size else 0.0, 4)
+    return out
+
+
+def zoom_moments(sig: dict, lo: float, start: float, end: float, transcript: dict | None,
+                 most: int = 3) -> list[float]:
+    """Seconds (from the clip start) worth a quick punch-in zoom: sudden loud reactions and reaction words.
+    At most 3 per clip and at least 5 seconds apart, so it adds energy without getting tiring."""
+    n = sig["db"].size
+    i0, i1 = max(0, int(start - lo)), min(n, int(end - lo))
+    cands: list[tuple[float, float]] = []
+    for i in range(i0, i1):
+        if sig["spike"][i] > 0.45:
+            cands.append((float(sig["spike"][i]) + 0.2, lo + i))
+    if transcript:
+        for s in transcript.get("segments", []):
+            for w in s.get("words") or []:
+                if start <= w["start"] < end and hype_hits(" " + w["word"].strip().lower() + " "):
+                    cands.append((0.9, float(w["start"])))
+    out: list[float] = []
+    for _, t in sorted(cands, key=lambda c: -c[0]):
+        rel = t - start
+        if rel < 1.0 or rel > (end - start) - 2.5:
+            continue
+        if all(abs(rel - o) >= 5 for o in out):
+            out.append(round(rel, 2))
+        if len(out) >= most:
+            break
+    return sorted(out)
+
+
+def best_quote(segs: list[dict], lo: float, sig: dict) -> str | None:
+    """The line people will remember: most reaction words, then loudest. Taken verbatim from the transcript."""
+    if not segs:
+        return None
+
+    def rank(s: dict) -> tuple:
+        i0, i1 = int(s["start"] - lo), max(int(s["start"] - lo) + 1, int(s["end"] - lo))
+        loud = float(sig["db"][i0:i1].max()) if i1 <= sig["db"].size and i0 < i1 else -100
+        return (len(hype_hits(s["text"])), loud)
+
+    text = max(segs, key=rank)["text"].strip()
+    if len(text) > 80:
+        text = text[:80].rsplit(" ", 1)[0] + "…"
+    return text or None
+
+
+def words_between(transcript: dict | None, start: float, end: float) -> list[dict]:
+    if not transcript:
+        return []
+    return [{"start": round(w["start"] - start, 3), "end": round(w["end"] - start, 3), "word": w["word"]}
+            for s in transcript.get("segments", []) for w in (s.get("words") or [])
+            if w["start"] >= start - 0.05 and w["end"] <= end + 0.05]

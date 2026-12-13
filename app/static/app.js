@@ -1,0 +1,454 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const RUNNING = ["queued", "downloading", "preparing", "transcribing", "analyzing", "rendering"];
+let pollTimer = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
+  if (!r.ok) {
+    let msg = `Error ${r.status}`;
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || msg); } catch {}
+    throw new Error(msg.replace(/^Value error, /, ""));
+  }
+  return r.json();
+}
+
+function fmt(t) {
+  t = Math.max(0, Math.round(t));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function settings() {
+  const v = (id) => $(id).value.trim();
+  return {
+    clips: +v("#o-clips"), min_len: +v("#o-min"), max_len: +v("#o-max"), format: v("#o-format"),
+    layout: v("#o-layout"), captions: v("#o-captions") === "1", caption_style: v("#o-style"), accuracy: v("#o-accuracy"),
+    focus: v("#o-focus"), skip_intro: +v("#o-skip") || 0, headline: v("#o-headline"),
+    headline_text: v("#o-headline-text") || null, zoom: v("#o-zoom") === "1", cut_pauses: v("#o-cut") === "1",
+    range_start: v("#o-from") || null, range_end: v("#o-to") || null,
+  };
+}
+function showError(msg) { const e = $("#form-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
+
+/* ---------- home ---------- */
+// Live preview of the headline, drawn by the same code that puts it on the video.
+let hbTimer = null;
+function headlinePreview() {
+  clearTimeout(hbTimer);
+  hbTimer = setTimeout(() => {
+    const text = $("#o-headline-text").value.trim(), look = $("#o-headline").value, img = $("#hb-img");
+    const show = text && look !== "none";
+    img.classList.toggle("on", !!show);
+    $("#hb-preview span").textContent = !text ? "Preview: type a headline" : look === "none" ? "No headline" : "Preview";
+    if (show) img.src = `/api/preview/headline.png?style=${look}&text=${encodeURIComponent(text)}`;
+  }, 250);
+}
+$("#o-headline-text").addEventListener("input", headlinePreview);
+$("#o-headline").addEventListener("change", headlinePreview);
+headlinePreview();
+
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
+  $("#link-form").classList.toggle("hidden", b.dataset.tab !== "link");
+  $("#file-form").classList.toggle("hidden", b.dataset.tab !== "file");
+  showError("");
+}));
+
+$("#link-form").addEventListener("submit", async (e) => {
+  e.preventDefault(); showError("");
+  const btn = e.submitter; btn.disabled = true;
+  try {
+    const p = await api("/api/projects", { method: "POST", body: JSON.stringify({ url: $("#url").value, settings: settings() }) });
+    $("#url").value = ""; location.hash = `#/p/${p.id}`;
+  } catch (err) { showError(err.message); } finally { btn.disabled = false; }
+});
+
+const drop = $("#drop"), fileInput = $("#file");
+fileInput.addEventListener("change", () => pickFile(fileInput.files[0]));
+["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove("over")));
+drop.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) pickFile(e.dataTransfer.files[0]); });
+let chosen = null;
+function pickFile(f) {
+  chosen = f || null;
+  $("#drop-text").innerHTML = f ? `<b>${esc(f.name)}</b> · ${(f.size / 1e6).toFixed(0)} MB` : "<b>Drop a video here</b> or click to choose one";
+  $("#upload-btn").disabled = !f;
+}
+$("#file-form").addEventListener("submit", (e) => {
+  e.preventDefault(); showError("");
+  if (!chosen) return;
+  const fd = new FormData(); fd.append("file", chosen); fd.append("settings", JSON.stringify(settings()));
+  const xhr = new XMLHttpRequest(), bar = $("#upload-bar");
+  bar.classList.remove("hidden"); $("#upload-btn").disabled = true;
+  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) bar.firstElementChild.style.width = `${(100 * ev.loaded) / ev.total}%`; };
+  xhr.onload = () => {
+    bar.classList.add("hidden"); bar.firstElementChild.style.width = "0";
+    if (xhr.status === 200) { pickFile(null); location.hash = `#/p/${JSON.parse(xhr.responseText).id}`; }
+    else { let m = "Upload failed"; try { m = JSON.parse(xhr.responseText).detail; } catch {} showError(typeof m === "string" ? m : "Upload failed"); $("#upload-btn").disabled = false; }
+  };
+  xhr.onerror = () => { bar.classList.add("hidden"); showError("Upload failed. Is the app still running?"); $("#upload-btn").disabled = false; };
+  xhr.open("POST", "/api/projects/upload"); xhr.send(fd);
+});
+
+const STATUS_LABEL = { done: "Ready", failed: "Failed", queued: "Waiting" };
+async function loadHome() {
+  const list = await api("/api/projects");
+  api("/api/learning").then((l) => { $("#learn-line").textContent = l.ratings
+    ? `The clip picker has learned from ${l.ratings} of your ratings (${l.likes} 👍, ${l.dislikes} 👎)${l.active ? "" : ". It starts using them after 3"}.` : ""; }).catch(() => {});
+  const el = $("#projects");
+  if (!list.length) { el.innerHTML = `<p class="dim">Nothing yet. Paste a link above to get started.</p>`; return list; }
+  el.innerHTML = list.map((p) => {
+    const run = RUNNING.includes(p.status);
+    const badge = `<span class="badge ${p.status === "done" ? "done" : p.status === "failed" ? "failed" : "run"}">${esc(STATUS_LABEL[p.status] || "Working")}</span>`;
+    const line = p.status === "done" ? `${p.clip_count} clips` : esc(p.message);
+    return `<div class="pcard" data-id="${p.id}">
+      <div class="thumb" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ""}"></div>
+      <div class="body"><div class="t" title="${esc(p.title)}">${esc(p.title)}</div>
+      <div class="row between small dim">${line}${badge}</div>
+      ${run ? `<div class="bar"><div style="width:${Math.round(p.progress * 100)}%"></div></div>` : ""}</div></div>`;
+  }).join("");
+  el.querySelectorAll(".pcard").forEach((c) => c.addEventListener("click", () => (location.hash = `#/p/${c.dataset.id}`)));
+  return list;
+}
+
+/* ---------- project ---------- */
+let current = null;
+const edits = {};
+
+async function loadProject(id) {
+  let p;
+  try { p = await api(`/api/projects/${id}`); } catch { location.hash = ""; return null; }
+  current = p;
+  const run = RUNNING.includes(p.status);
+  $("#p-title").textContent = p.title;
+  const info = p.info || {}, media = p.media || {};
+  const bits = [];
+  if (p.source.kind === "url") bits.push(`<a href="${esc(info.webpage_url || p.source.url)}" target="_blank" rel="noopener">Open original</a>`);
+  else bits.push(esc(p.source.filename));
+  if (info.uploader) bits.push(esc(info.uploader));
+  if (media.duration) bits.push(fmt(media.duration) + (info.offset ? ` (from ${fmt(info.offset)})` : ""));
+  $("#p-sub").innerHTML = bits.join(" · ");
+
+  $("#p-status").classList.toggle("hidden", p.status === "done");
+  $("#p-msg").textContent = p.status === "failed" ? "Couldn't finish" : p.message;
+  $("#p-pct").textContent = run && p.progress ? `${Math.round(p.progress * 100)}%` : "";
+  $("#p-bar").style.width = `${Math.round((p.status === "failed" ? 0 : p.progress) * 100)}%`;
+  $("#p-zip").classList.toggle("hidden", !(p.clips || []).some((c) => c.file));
+  $("#p-zip").href = `/api/projects/${p.id}/zip`;
+  $("#p-retry").disabled = run; $("#p-delete").disabled = run && p.status !== "queued";
+
+  const notes = (p.notes || []).map((n) => `<div class="note">${esc(n)}</div>`);
+  if (p.status === "failed") notes.unshift(`<div class="note err">${esc(p.error || p.message)}</div>`);
+  $("#p-notes").innerHTML = notes.join("");
+  const isTop = p.source.kind === "top";
+  const SRC = { pasted: "from your transcript", youtube: "from YouTube's captions", "youtube-auto": "from YouTube's automatic captions",
+                speech: "from speech recognition" };
+  $("#p-tr").classList.toggle("hidden", isTop);
+  $("#p-tr-src").textContent = p.status === "done" || p.status === "failed" ? `· ${SRC[p.caption_source] || "none found yet"}` : "";
+  if (!p.caption_source && p.status === "done" && !$("#p-tr").dataset.opened) { $("#p-tr").open = true; $("#p-tr").dataset.opened = "1"; }
+  $("#p-tr-remove").classList.toggle("hidden", !p.has_pasted_transcript);
+  $("#p-tr-use").disabled = run;
+  $("#top-out").classList.toggle("hidden", !isTop);
+  if (isTop) {
+    $("#p-sub").textContent = `Top ${(p.items || []).length} · ${p.output ? fmt(p.output.duration) : "being made"}`;
+    $("#p-zip").classList.toggle("hidden", !p.output);
+    if (p.output) $("#p-zip").href = `/api/projects/${p.id}/clips/top.mp4?download=1`;
+    $("#p-zip").textContent = "Download";
+    renderTopOut(p);
+    $("#p-summary").textContent = ""; $("#clips").innerHTML = "";
+    return p;
+  }
+  $("#p-zip").textContent = "Download all";
+  const clips = p.clips || [], made = clips.filter((c) => c.file).length;
+  $("#p-summary").textContent = clips.length
+    ? (made < clips.length ? `Found ${clips.length} moments, ranked best first. Made ${made} of ${clips.length} clips so far.`
+                           : `${clips.length} clips, ranked best first.`) : "";
+  renderClips(p);
+  return p;
+}
+
+function renderClips(p) {
+  const box = $("#clips"), tpl = $("#clip-tpl");
+  const vertical = p.settings.format === "vertical";
+  const have = new Map([...box.children].map((el) => [el.dataset.key, el]));
+  const keys = new Set();
+  (p.clips || []).forEach((c, idx) => {
+    const key = `${c.n}-${c.version || "pending"}`; keys.add(key);
+    // Only move a card if it's out of place: moving it would take the cursor out of any box you're typing in.
+    const place = (node) => { const at = box.children[idx]; if (at !== node) box.insertBefore(node, at || null); };
+    if (have.has(key)) { place(have.get(key)); return; }
+    const el = tpl.content.firstElementChild.cloneNode(true);
+    el.dataset.key = key;
+    const v = $("video", el);
+    if (c.file) {
+      v.src = `/api/projects/${p.id}/clips/${c.file}?v=${c.version}`;
+      v.poster = `/api/projects/${p.id}/clips/${c.file.replace(".mp4", ".jpg")}?v=${c.version}`;
+      $(".dl", el).href = `/api/projects/${p.id}/clips/${c.file}?download=1`;
+    } else el.classList.add("is-pending");
+    if (vertical) v.classList.add("vertical"); else el.classList.add("landscape");
+    setupPost(el, c.posts);
+    setupEdit(el, p, c);
+    $(".add-top", el).addEventListener("click", (ev) => {
+      addToTray({ kind: "clip", project: p.id, n: c.n, label: defaultLabel(c), src: p.title,
+                  thumb: c.file ? `/api/projects/${p.id}/clips/${c.file.replace(".mp4", ".jpg")}?v=${c.version}` : "" });
+      ev.target.textContent = "✓ In Top list";
+    });
+    if (inTray(p.id, c.n)) $(".add-top", el).textContent = "✓ In Top list";
+    const votes = el.querySelectorAll(".vote");
+    const markVote = (v) => votes.forEach((b) => b.classList.toggle("on", +b.dataset.v === v));
+    markVote(c.vote || 0);
+    votes.forEach((b) => b.addEventListener("click", async () => {
+      const v = (c.vote || 0) === +b.dataset.v ? 0 : +b.dataset.v;
+      try {
+        const r = await api(`/api/projects/${p.id}/clips/${c.n}/feedback`, { method: "POST", body: JSON.stringify({ vote: v }) });
+        c.vote = v; markVote(v);
+        $(".rate-msg", el).textContent = r.active ? `Learning from your ${r.ratings} ratings` : `Thanks! Learning starts after ${3 - r.ratings} more`;
+      } catch (err) { alert(err.message); }
+    }));
+    $(".rank", el).textContent = `#${idx + 1} · ${Math.round(c.duration)}s`;
+    $(".score", el).textContent = `Score ${c.score}`;
+    $(".quote", el).textContent = c.quote ? `“${c.quote}”` : "";
+    $(".reasons", el).innerHTML = (c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
+    const off = c.offset || 0;
+    const url = (p.info || {}).webpage_url;
+    const at = `${fmt(c.start + off)} – ${fmt(c.end + off)} in the original`;
+    $(".when", el).innerHTML = url && /youtu/.test(url)
+      ? `<a href="${esc(url)}${url.includes("?") ? "&" : "?"}t=${Math.floor(c.start + off)}s" target="_blank" rel="noopener">${at}</a>` : at;
+    const adj = $(".adjust", el);
+    edits[c.n] = { start: c.start, end: c.end };
+    const show = () => { $(".adj-start", el).textContent = fmt(edits[c.n].start + off); $(".adj-end", el).textContent = fmt(edits[c.n].end + off); };
+    show();
+    $(".adj-toggle", el).addEventListener("click", () => adj.classList.toggle("hidden"));
+    adj.querySelectorAll("[data-d]").forEach((b) => b.addEventListener("click", () => {
+      const [k, d] = b.dataset.d.split(":");
+      const e = edits[c.n], max = (p.media || {}).duration || 1e9;
+      e[k] = Math.min(max, Math.max(0, e[k] + +d));
+      if (e.end - e.start < 3) e[k] = k === "start" ? e.end - 3 : e.start + 3;
+      show();
+    }));
+    $(".apply", el).addEventListener("click", async (ev) => {
+      ev.target.disabled = true;
+      try { await api(`/api/projects/${p.id}/clips/${c.n}/adjust`, { method: "POST", body: JSON.stringify(edits[c.n]) }); poll(); }
+      catch (err) { alert(err.message); ev.target.disabled = false; }
+    });
+    place(el);
+  });
+  [...box.children].forEach((el) => { if (!keys.has(el.dataset.key)) el.remove(); });
+}
+
+function setupEdit(el, p, c) {
+  const box = $(".edit", el), st = c.style || {};
+  $(".edit-toggle", el).addEventListener("click", () => box.classList.toggle("hidden"));
+  $(".e-headline", el).value = st.headline ?? "";
+  $(".e-hstyle", el).value = st.headline_style || "pop";
+  $(".e-cstyle", el).value = st.caption_style || p.settings.caption_style || "highlight";
+  $(".e-captions", el).checked = st.captions ?? true;
+  $(".e-zoom", el).checked = st.zoom ?? true;
+  $(".e-cut", el).checked = st.cut_pauses ?? false;
+  const words = c.caption_text || "";
+  $(".e-words", el).value = words;
+  if (!words) $(".e-words", el).placeholder = "No speech was recognised in this clip.";
+  $(".heads", el).innerHTML = ((c.posts || {}).headlines || []).map((h, i) =>
+    `<button type="button" data-i="${i}" title="Use this headline">${esc(h.replace(/\*/g, ""))}</button>`).join("");
+  $(".heads", el).querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    $(".e-headline", el).value = c.posts.headlines[+b.dataset.i];
+  }));
+  $(".e-apply", el).addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    const body = { style: { headline: $(".e-headline", el).value, headline_style: $(".e-hstyle", el).value,
+      caption_style: $(".e-cstyle", el).value, captions: $(".e-captions", el).checked,
+      zoom: $(".e-zoom", el).checked, cut_pauses: $(".e-cut", el).checked } };
+    const nw = $(".e-words", el).value.trim();
+    if (words && nw && nw !== words) body.caption_text = nw;
+    try { await api(`/api/projects/${p.id}/clips/${c.n}/adjust`, { method: "POST", body: JSON.stringify(body) }); poll(); }
+    catch (err) { alert(err.message); ev.target.disabled = false; }
+  });
+}
+
+function renderTopOut(p) {
+  const box = $("#top-out");
+  const key = p.output ? `v${p.output.version}` : "pending";
+  if (box.dataset.key === key && box.dataset.pid === p.id) return;
+  box.dataset.key = key; box.dataset.pid = p.id;
+  const labels = (p.items || []).map((it, i) => `<li><b>#${i + 1}</b> ${esc(it.label || "")}</li>`).join("");
+  if (!p.output) {
+    box.innerHTML = `<div class="pending" style="display:grid"><div class="spinner"></div><span>Making your Top ${(p.items || []).length}…</span></div>
+      <div class="card"><b>Ranking</b><ol class="reasons" style="list-style:none;padding:0">${labels}</ol></div>`;
+    return;
+  }
+  const o = p.output;
+  box.innerHTML = `<video controls playsinline preload="metadata" src="/api/projects/${p.id}/clips/top.mp4?v=${o.version}"
+      poster="/api/projects/${p.id}/thumb.jpg?v=${o.version}"></video>
+    <div class="card clip-body"><div class="row between"><b class="rank">Top ${(p.items || []).length} · ${fmt(o.duration)}</b></div>
+      <ol class="reasons" style="list-style:none;padding:0">${labels}</ol>
+      <div class="row"><a class="btn primary" href="/api/projects/${p.id}/clips/top.mp4?download=1">Download</a>
+      <a class="btn" href="#/top">Make another</a></div>
+      <div class="post"><div class="post-tabs"><button data-p="youtube" class="active">YT title</button><button data-p="description">YT description</button><button data-p="tiktok">TikTok</button><button data-p="instagram">Instagram</button><span class="cat"></span></div>
+      <textarea class="post-text" rows="5" spellcheck="false"></textarea>
+      <div class="row between"><button class="btn small post-next">Another idea</button><button class="btn small post-copy">Copy</button></div></div></div>`;
+  setupPost(box, o.posts);
+}
+
+/* ---------- Top list tray (kept in this browser) ---------- */
+const TRAY_KEY = "clipdistrict.top";
+const tray = () => { try { return JSON.parse(localStorage.getItem(TRAY_KEY)) || []; } catch { return []; } };
+const saveTray = (t) => { localStorage.setItem(TRAY_KEY, JSON.stringify(t.slice(0, 15))); updateTrayCount(); };
+const inTray = (pid, n) => tray().some((x) => x.kind === "clip" && x.project === pid && x.n === n);
+function addToTray(item) {
+  const t = tray();
+  if (item.kind === "clip" && t.some((x) => x.kind === "clip" && x.project === item.project && x.n === item.n)) return;
+  if (t.length >= 15) { alert("A Top list can have up to 15 moments."); return; }
+  t.push(item); saveTray(t);
+}
+function updateTrayCount() { const n = tray().length; $("#tray-count").textContent = n ? n : ""; }
+function defaultLabel(c) {
+  const q = (c.quote || "").replace(/[“”"]/g, "").split(/\s+/).slice(0, 4).join(" ");
+  return (q || (c.posts || {}).category || "").slice(0, 40);
+}
+
+function renderTop() {
+  const t = tray(), ol = $("#t-items");
+  $("#t-empty").classList.toggle("hidden", t.length > 0);
+  $("#t-count").textContent = t.length ? `${t.length} moment${t.length > 1 ? "s" : ""} · #1 is the best` : "";
+  $("#t-make").disabled = t.length < 2;
+  ol.innerHTML = t.map((it, i) => `<li class="titem" data-i="${i}">
+      <span class="num">#${i + 1}</span>
+      <div class="tt" style="${it.thumb ? `background-image:url('${esc(it.thumb)}')` : ""}"></div>
+      <div class="meta"><span class="src">${esc(it.src || "")}</span>
+        <input class="lab" maxlength="40" placeholder="Label shown in the list, e.g. Forgot to check" value="${esc(it.label || "")}"></div>
+      <div class="ctl"><button data-a="up" title="Move up">↑</button><button data-a="down" title="Move down">↓</button><button data-a="rm" title="Remove">✕</button></div>
+    </li>`).join("");
+  ol.querySelectorAll(".titem").forEach((li) => {
+    const i = +li.dataset.i;
+    $(".lab", li).addEventListener("input", (e) => { const x = tray(); x[i].label = e.target.value; saveTray(x); });
+    li.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", () => {
+      const x = tray(), a = b.dataset.a;
+      if (a === "rm") x.splice(i, 1);
+      else { const j = a === "up" ? i - 1 : i + 1; if (j < 0 || j >= x.length) return; [x[i], x[j]] = [x[j], x[i]]; }
+      saveTray(x); renderTop(); renderPool();
+    }));
+  });
+}
+
+let poolCache = [];
+async function loadPool() { try { poolCache = await api("/api/clips"); } catch { poolCache = []; } renderPool(); }
+function renderPool() {
+  const el = $("#t-pool");
+  if (!poolCache.length) { el.innerHTML = `<p class="dim">No finished clips yet. Make some from a video first, or upload videos above.</p>`; return; }
+  el.innerHTML = poolCache.map((c, i) => {
+    const added = inTray(c.project, c.n);
+    return `<div class="pitem ${added ? "added" : ""}"><div class="tt" style="background-image:url('${esc(c.thumb)}')"></div>
+      <div class="b"><div class="row between"><b>Score ${c.score}</b><span class="dim">${Math.round(c.duration)}s</span></div>
+      <div class="q">${esc(c.quote ? `“${c.quote}”` : c.category || "")}</div>
+      <div class="dim small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.project_title)}</div>
+      <button class="btn small" data-i="${i}" ${added ? "disabled" : ""}>${added ? "✓ Added" : "+ Add"}</button></div></div>`;
+  }).join("");
+  el.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => {
+    const c = poolCache[+b.dataset.i];
+    addToTray({ kind: "clip", project: c.project, n: c.n, label: defaultLabel(c), src: c.project_title, thumb: c.thumb });
+    renderTop(); renderPool();
+  }));
+}
+
+$("#t-files").addEventListener("change", async (e) => {
+  const files = [...e.target.files]; e.target.value = "";
+  for (const [k, f] of files.entries()) {
+    $("#t-upmsg").textContent = `Uploading ${k + 1} of ${files.length}: ${f.name}`;
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await api("/api/top/files", { method: "POST", body: fd });
+      addToTray({ kind: "file", id: r.id, label: f.name.replace(/\.[^.]+$/, "").slice(0, 40), src: `${f.name} · ${fmt(r.duration)}`, thumb: r.thumb });
+      renderTop();
+    } catch (err) { alert(`${f.name}: ${err.message}`); }
+  }
+  $("#t-upmsg").textContent = "";
+});
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+  const n = b.dataset.preset, t = $("#t-title");
+  t.value = /top\s*\d+/i.test(t.value) ? t.value.replace(/top\s*\d+/i, `Top ${n}`) : `Top ${n} ${t.value}`;
+  $("#t-order").options[0].text = `Countdown: best one last (#${n} → #1)`;
+}));
+$("#t-make").addEventListener("click", async (ev) => {
+  const err = $("#t-error"); err.classList.add("hidden");
+  const items = tray().map((it) => it.kind === "clip" ? { kind: "clip", project: it.project, n: it.n, label: it.label || "" }
+                                                    : { kind: "file", id: it.id, label: it.label || "" });
+  const v = (id) => $(id).value;
+  const body = { title: v("#t-title"), subtitle: v("#t-sub"), order: v("#t-order"), max_seconds: +v("#t-secs"),
+    captions: v("#t-captions") === "1", caption_style: v("#t-style"), layout: v("#t-layout"),
+    zoom: v("#t-zoom") === "1", cut_pauses: v("#t-cut") === "1", items };
+  ev.target.disabled = true;
+  try { const p = await api("/api/top", { method: "POST", body: JSON.stringify(body) }); saveTray([]); location.hash = `#/p/${p.id}`; }
+  catch (e) { err.textContent = e.message; err.classList.remove("hidden"); }
+  finally { ev.target.disabled = tray().length < 2; }
+});
+
+function setupPost(el, posts) {
+  const box = $(".post", el);
+  if (!posts) { box.classList.add("hidden"); return; }
+  const text = $(".post-text", el), state = { p: "youtube", i: 0 };
+  $(".cat", el).textContent = `${posts.emoji || ""} ${posts.category || ""}`;
+  const show = () => { const list = posts[state.p] || []; text.value = list[state.i % Math.max(1, list.length)] || "";
+    $(".post-next", el).disabled = list.length < 2; };
+  box.querySelectorAll("[data-p]").forEach((b) => b.addEventListener("click", () => {
+    box.querySelectorAll("[data-p]").forEach((x) => x.classList.toggle("active", x === b));
+    state.p = b.dataset.p; state.i = 0; show();
+  }));
+  $(".post-next", el).addEventListener("click", () => { state.i++; show(); });
+  $(".post-copy", el).addEventListener("click", async (ev) => {
+    try { await navigator.clipboard.writeText(text.value); } catch { text.select(); document.execCommand("copy"); }
+    ev.target.textContent = "Copied!"; setTimeout(() => (ev.target.textContent = "Copy"), 1200);
+  });
+  show();
+}
+
+$("#p-tr-use").addEventListener("click", async (ev) => {
+  const text = $("#p-tr-text").value.trim(), msg = $("#p-tr-msg");
+  if (!text) { msg.textContent = "Paste the transcript first."; return; }
+  ev.target.disabled = true;
+  try {
+    const r = await api(`/api/projects/${current.id}/transcript`, { method: "POST", body: JSON.stringify({ text }) });
+    msg.textContent = `Got ${r.lines} lines (${fmt(r.first)} – ${fmt(r.last)}). Making the clips again with captions…`;
+    $("#p-tr-text").value = ""; poll();
+  } catch (e) { msg.textContent = e.message; ev.target.disabled = false; }
+});
+$("#p-tr-remove").addEventListener("click", async () => {
+  if (!confirm("Stop using your pasted transcript? Click Redo afterwards to remake the clips.")) return;
+  try { await api(`/api/projects/${current.id}/transcript`, { method: "DELETE" }); poll(); } catch (e) { alert(e.message); }
+});
+$("#p-retry").addEventListener("click", async () => {
+  if (!confirm("Redo this video? Its current clips will be replaced.")) return;
+  try { await api(`/api/projects/${current.id}/retry`, { method: "POST" }); poll(); } catch (e) { alert(e.message); }
+});
+$("#p-delete").addEventListener("click", async () => {
+  if (!confirm("Delete this video and all its clips from your computer?")) return;
+  try { await api(`/api/projects/${current.id}`, { method: "DELETE" }); location.hash = ""; } catch (e) { alert(e.message); }
+});
+
+/* ---------- routing + polling ---------- */
+async function poll() {
+  clearTimeout(pollTimer);
+  const m = location.hash.match(/^#\/p\/([a-f0-9]{12})$/);
+  const isTop = location.hash === "#/top";
+  $("#home").classList.toggle("hidden", !!m || isTop);
+  $("#project").classList.toggle("hidden", !m);
+  $("#top").classList.toggle("hidden", !isTop);
+  updateTrayCount();
+  if (isTop) { renderTop(); return; }
+  let busy = false;
+  try {
+    if (m) { const p = await loadProject(m[1]); busy = p && RUNNING.includes(p.status); }
+    else { const list = await loadHome(); busy = list.some((p) => RUNNING.includes(p.status)); }
+  } catch { busy = true; }
+  pollTimer = setTimeout(poll, busy ? 1500 : 8000);
+}
+window.addEventListener("hashchange", () => {
+  $("#p-tr").dataset.opened = ""; $("#p-tr-msg").textContent = "";
+  $("#clips").innerHTML = ""; $("#top-out").dataset.key = ""; window.scrollTo(0, 0);
+  if (location.hash === "#/top") loadPool();
+  poll();
+});
+if (location.hash === "#/top") loadPool();
+document.querySelectorAll("#home-link, .back").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); location.hash = ""; }));
+poll();
