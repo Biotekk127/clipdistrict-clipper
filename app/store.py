@@ -23,6 +23,7 @@ DEFAULT_SETTINGS = {
     "clips": 0, "min_len": 15, "max_len": 60, "format": "vertical", "layout": "fit",
     "captions": True, "caption_style": "highlight", "accuracy": "fast", "range_start": None, "range_end": None,
     "headline": "pop", "headline_text": None, "zoom": True, "cut_pauses": False, "focus": "streamer", "skip_intro": 30,
+    "fast": False,
 }
 
 

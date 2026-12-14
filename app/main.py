@@ -53,6 +53,7 @@ class Settings(BaseModel):
     cut_pauses: bool = False
     focus: Literal["streamer", "action"] = "streamer"
     skip_intro: int = Field(30, ge=0, le=900)
+    fast: bool = False  # download only the sound to scan, then only each clip's video; clips made in parallel
     accuracy: Literal["fast", "accurate"] = "fast"
     range_start: str | None = Field(None, max_length=12)
     range_end: str | None = Field(None, max_length=12)
@@ -70,6 +71,15 @@ class Settings(BaseModel):
 class FromLink(BaseModel):
     url: str = Field(..., max_length=2000)
     settings: Settings = Settings()
+
+
+MAX_BATCH = 5
+BATCH_CLIPS = 3  # clips per link when "How many clips" is Auto
+
+
+class Batch(BaseModel):
+    urls: list[str] = Field(..., min_length=1, max_length=MAX_BATCH)
+    settings: Settings = Settings(fast=True)
 
 
 class ClipStyle(BaseModel):
@@ -183,6 +193,64 @@ def from_link(body: FromLink):
     proj = store.create({"kind": "url", "url": url, "title": url}, body.settings.model_dump())
     worker.submit("process", proj["id"])
     return proj
+
+
+@app.post("/api/batch")
+def from_links(body: Batch):
+    """Up to 5 links at once. Each becomes its own video (with its own page); they share a batch id."""
+    urls: list[str] = []
+    for i, u in enumerate(body.urls, 1):
+        if not u.strip():
+            continue
+        try:
+            u = validate_url(u)
+        except DownloadError as e:
+            raise HTTPException(400, f"Link {i}: {e}")
+        if u not in urls:
+            urls.append(u)
+    if not urls:
+        raise HTTPException(400, "Paste at least one link.")
+    s = body.settings.model_dump()
+    if "fast" not in body.settings.model_fields_set:
+        s["fast"] = True  # several links: fast mode unless asked otherwise
+    if s["clips"] <= 0:
+        s["clips"] = BATCH_CLIPS
+    bid = uuid.uuid4().hex[:12]
+    ids = []
+    for i, u in enumerate(urls):
+        proj = store.create({"kind": "url", "url": u, "title": u, "batch": bid, "batch_index": i}, s)
+        worker.submit("process", proj["id"])
+        ids.append(proj["id"])
+    return {"id": bid, "projects": ids}
+
+
+def _batch(bid: str) -> list[dict]:
+    if not store.ID_RE.match(bid):
+        raise HTTPException(404, "Batch not found")
+    ps = [p for p in store.list_projects() if p["source"].get("batch") == bid]
+    if not ps:
+        raise HTTPException(404, "Batch not found")
+    return sorted(ps, key=lambda p: p["source"].get("batch_index", 0))
+
+
+@app.get("/api/batch/{bid}")
+def get_batch(bid: str):
+    return {"id": bid, "projects": [{**_public(p), "thumb": _thumb(p)} for p in _batch(bid)]}
+
+
+@app.get("/api/batch/{bid}/zip")
+def zip_batch(bid: str):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for i, p in enumerate(_batch(bid), 1):
+            d = store.project_dir(p["id"]) / "clips"
+            for c in p.get("clips") or []:
+                f = d / (c.get("file") or "")
+                if c.get("file") and f.exists():
+                    z.write(f, f"{i}_{_safe(p['title'])}_clip{c['n']}.mp4")
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/zip",
+                             headers={"Content-Disposition": 'attachment; filename="clipdistrict_batch.zip"'})
 
 
 @app.post("/api/projects/upload")

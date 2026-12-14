@@ -31,6 +31,9 @@ the meme-bar headline, and two Top-list compilations with the animated rank pop-
 - **Trending Shorts styles:** 7 caption styles (karaoke highlight, TikTok pop, big condensed "streamer" text,
   yellow cartoon text…), colour emoji, a headline over the video (big colourful title or meme bar) with live preview,
   punch-in zooms on reactions, and optional jump cuts that remove long pauses.
+- **Up to 5 links at once, with Fast mode:** paste several links (or a list of them) and get each one's 3 best
+  clips on one page. Fast mode downloads only the sound to find the moments, then just the few seconds of video
+  each clip needs, matched to the sound frame-accurately so captions stay in sync. It makes several clips at once.
 - **Top 5 / Top 10 maker:** combine clips or uploaded MP4s into one ranked video, with an animated numbered list,
   a "#3" pop-up per moment, and a countdown order.
 - **Learns your taste:** 👍/👎 on clips adjusts the scoring weights for future videos (transparent and local; stored
@@ -86,6 +89,22 @@ stop **clipdistrict-clipper**.
 3. Watch, **Download** the ones you like, or **Download all**. **Adjust** nudges a clip's start/end and remakes it.
 
 Your clips are also saved in the `data/projects` folder next to this file.
+
+**Several links at once:** click **+ Add another link** (up to 5), or paste a list of links into the box and each
+one gets its own box. You go to one page that shows every video's progress and clips, with **Download all clips**.
+Each link gets its 3 best clips (pick a different number under Options → How many clips). Two videos are worked on
+at a time.
+
+**⚡ Fast mode** (on by itself when you add a second link; you can tick it for one link too) is much quicker on
+long videos:
+- It downloads only the sound (about 1/20th the size of the video) to find the best moments.
+- It skips the scene-change scan, which reads the whole video.
+- Then it downloads only each clip's few seconds of video, plus 4 seconds either side so **Adjust** still works.
+- It makes several clips at the same time.
+- When the video has no YouTube captions, speech recognition runs on the chosen clips only.
+
+The trade-off: clips are chosen without on-screen scene changes, and without the speech in parts that weren't
+picked. For streamer reactions that rarely matters.
 
 **Options** (under the link box):
 - **What to look for:** *Streamer moments* (default; the streamer reacting, talking, laughing) or *Big game action*.

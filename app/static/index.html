@@ -26,9 +26,18 @@
         <button class="tab" data-tab="file">Upload file</button>
       </div>
 
-      <form id="link-form" class="row">
-        <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…  or  https://www.twitch.tv/videos/…" required>
-        <button class="btn primary" type="submit">Get clips</button>
+      <form id="link-form">
+        <div id="urls">
+          <div class="row url-row">
+            <input id="url" class="url" type="url" placeholder="https://www.youtube.com/watch?v=…  or  https://www.twitch.tv/videos/…" required>
+            <button class="btn primary" type="submit" id="go">Get clips</button>
+          </div>
+        </div>
+        <div class="row between link-extras">
+          <button type="button" class="btn small" id="add-link">+ Add another link <span class="dim">(up to 5)</span></button>
+          <label class="check" title="Downloads only the sound to find the moments, then only the few seconds of video each clip needs. Clips are made several at a time."><input type="checkbox" id="o-fast"> ⚡ Fast mode <span class="dim small">only downloads what the clips need</span></label>
+        </div>
+        <p class="dim small hidden" id="batch-hint"></p>
       </form>
 
       <form id="file-form" class="hidden">
@@ -107,6 +116,20 @@
     <p class="dim small" id="learn-line"></p>
     <div id="projects" class="projects"></div>
     <p class="dim small footnote">Only post clips of videos you own or have permission to use.</p>
+  </section>
+
+  <!-- Batch: several links at once -->
+  <section id="batch" class="hidden">
+    <a href="#" class="back">← All videos</a>
+    <div class="phead">
+      <div><h1 id="b-title">Your links</h1><p class="dim small" id="b-sub"></p></div>
+      <div class="actions"><a class="btn" id="b-zip">Download all clips</a></div>
+    </div>
+    <div class="card status" id="b-status">
+      <div class="row between"><b id="b-msg"></b><span class="dim small" id="b-pct"></span></div>
+      <div class="bar"><div id="b-bar"></div></div>
+    </div>
+    <div id="b-list"></div>
   </section>
 
   <!-- Project -->

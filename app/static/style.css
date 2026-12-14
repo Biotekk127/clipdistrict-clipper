@@ -140,3 +140,29 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .hb-preview img { max-width: 100%; display: none; }
 .hb-preview img.on { display: block; }
 @media (max-width: 760px) { .headline-box { grid-template-columns: 1fr; } }
+
+/* several links */
+#urls { display: grid; gap: 8px; }
+.url-row input { flex: 1 1 auto; min-width: 0; }
+.url-row .rm { flex: 0 0 auto; width: 40px; padding: 0; }
+.link-extras { margin-top: 10px; }
+.link-extras .check { margin: 0; }
+/* batch page */
+.bproj { margin-bottom: 18px; }
+.bhead { display: flex; gap: 14px; align-items: center; }
+.bhead .thumb { width: 128px; aspect-ratio: 16/9; border-radius: 8px; background: #1a1a1d center/cover; flex: 0 0 auto; }
+.bhead .info { flex: 1 1 auto; min-width: 0; }
+.bhead .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bclips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 14px; }
+.btile { background: #141417; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.btile video { width: 100%; aspect-ratio: 9/16; background: #000; display: block; }
+.btile.landscape video { aspect-ratio: 16/9; }
+.btile .wait { aspect-ratio: 9/16; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
+.btile.landscape .wait { aspect-ratio: 16/9; }
+.btile .tb { padding: 8px 10px; display: grid; gap: 6px; }
+.btile .q { font-size: 12px; color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The page keeps your place itself (app.js keepPlace), the same in every browser. */
+html { overflow-anchor: none; }
+.link-extras .check input { flex: 0 0 auto; width: auto; }
+.link-extras .check { flex: 0 1 auto; }

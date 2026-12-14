@@ -252,10 +252,10 @@ def test_ranked_moments_and_captions_exist_before_rendering(sample, monkeypatch)
     seen = []
     real = worker._render_one
 
-    def spy(d, src, meta, s, transcript, clip):
+    def spy(d, src, shift, meta, s, transcript, clip):
         p = store.get(d.name)
         seen.append([(c["n"], c["file"], bool(c.get("posts"))) for c in p["clips"]])
-        real(d, src, meta, s, transcript, clip)
+        real(d, src, shift, meta, s, transcript, clip)
 
     monkeypatch.setattr(worker, "_render_one", spy)
     pid = make_project(path, clips=0, caption_style="pop")  # auto asks for 3; an 80 s video fits 2-3
@@ -617,3 +617,138 @@ def test_headline_written_before_clipping_goes_on_every_clip(sample, monkeypatch
         assert c.get("/api/preview/headline.png", params={"text": "x", "style": "comic"}).status_code == 422
         bad = c.post("/api/projects", json={"url": "https://youtu.be/x", "settings": {"headline_text": "x" * 200}})
         assert bad.status_code == 422
+
+
+# ---- several links + fast mode --------------------------------------------------------------------------
+
+def _fake_youtube(monkeypatch, path, timings, calls):
+    """Fakes yt-dlp for fast mode: the sound is the sample's audio, and each 'section' is cut from the sample
+    0.4 s EARLIER than asked (as real downloads can be), which the sound matching must correct."""
+    import app.worker as w
+
+    def fake_audio(url, dest, on_progress, section):
+        calls.append(("audio", url))
+        out = dest / "audio.m4a"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-vn", "-c:a", "aac", str(out)], check=True)
+        return {"path": out, "title": f"Video {url[-1]}", "uploader": "tester", "duration": 80, "thumbnail": None,
+                "webpage_url": url, "site": "Youtube", "heatmap": []}
+
+    def fake_section(url, dest, stem, start, end):
+        calls.append(("section", round(start, 2), round(end, 2)))
+        out = dest / f"{stem}.mp4"
+        s0 = max(0.0, start - 0.4)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s0:.3f}", "-t", f"{end - s0:.3f}", "-i", str(path),
+                        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(out)], check=True)
+        return out
+
+    def must_not(*a, **k):
+        raise AssertionError("fast mode must not download the whole video or scan it for scene changes")
+
+    monkeypatch.setattr(w, "fetch_audio", fake_audio)
+    monkeypatch.setattr(w, "fetch_section", fake_section)
+    monkeypatch.setattr(w, "fetch", must_not)
+    monkeypatch.setattr(w.analyze, "scene_changes", must_not)
+    monkeypatch.setattr(w.subs, "fetch_youtube", lambda url: None)
+
+
+def test_fast_mode_downloads_only_sound_and_clip_pieces(sample, monkeypatch):
+    from app.media import locate
+    path, timings = sample
+    calls, spoken = [], []
+    _fake_youtube(monkeypatch, path, timings, calls)
+    full = fake_transcript(timings)
+
+    def fake_speech(audio, accuracy, models, duration, offset, *a):
+        spoken.append((round(offset, 2), round(duration, 2)))  # only the clips should be transcribed
+        segs = [g for g in full["segments"] if g["start"] >= offset and g["end"] <= offset + duration]
+        return {"segments": segs, "language": "en"}
+
+    monkeypatch.setattr(worker, "_transcribe", fake_speech)
+    s = {**store.DEFAULT_SETTINGS, "clips": 2, "fast": True, "skip_intro": 0}
+    p = store.create({"kind": "url", "url": "https://www.youtube.com/watch?v=a", "title": "x"}, s)
+    worker.process(p["id"])
+    p = store.get(p["id"])
+    assert p["status"] == "done", p
+    d = store.project_dir(p["id"])
+    assert not list(d.glob("source.*")) and list(d.glob("audio.*"))
+    assert [c[0] for c in calls].count("section") == 2
+    assert len(spoken) == 2 and sum(dur for _, dur in spoken) < 80  # not the whole video
+    assert p["caption_source"] == "speech" and any("Fast mode" in n for n in p["notes"])
+    for c in p["clips"]:
+        info = ffprobe(d / "clips" / c["file"])
+        v = next(x for x in info["streams"] if x["codec_type"] == "video")
+        assert (v["width"], v["height"]) == (1080, 1920)
+        sec = c["section"]
+        asked = max(0.0, c["start"] - worker.PAD)
+        assert abs(sec["start"] - max(0.0, asked - 0.4)) < 0.05, (sec, asked)  # the early cut was found
+        # The finished clip's sound sits exactly where the clip says it starts in the original.
+        assert abs(locate(d / "clips" / c["file"], path, c["start"]) - c["start"]) < 0.06
+        assert c["posts"]["youtube"]
+
+    # Nudging a clip past its downloaded piece fetches a new piece; nudging inside it doesn't.
+    c = p["clips"][0]
+    n_sections = [x[0] for x in calls].count("section")
+    worker.rerender(p["id"], c["n"], c["start"] + 1, c["end"] - 1)
+    assert [x[0] for x in calls].count("section") == n_sections
+    worker.rerender(p["id"], c["n"], max(0.0, c["start"] - 6), c["end"])
+    assert [x[0] for x in calls].count("section") == n_sections + 1
+    q = store.get(p["id"])
+    assert q["status"] == "done" and len(list(d.glob("part_1_*"))) == 1  # the old piece was removed
+
+
+def test_fast_mode_upload_skips_scene_scan_and_whole_video_speech(sample, monkeypatch):
+    path, timings = sample
+    spoken = []
+    full = fake_transcript(timings)
+
+    def fake_speech(audio, accuracy, models, duration, offset, *a):
+        spoken.append(duration)
+        return {"segments": [g for g in full["segments"] if offset <= g["start"] < offset + duration], "language": "en"}
+
+    def must_not(*a, **k):
+        raise AssertionError("fast mode must not scan for scene changes")
+
+    monkeypatch.setattr(worker, "_transcribe", fake_speech)
+    monkeypatch.setattr(worker.analyze, "scene_changes", must_not)
+    pid = make_project(path, clips=2, fast=True, skip_intro=0)
+    worker.process(pid)
+    p = store.get(pid)
+    assert p["status"] == "done", p
+    assert len(p["clips"]) == 2 and all(c["file"] for c in p["clips"])
+    assert len(spoken) == 2 and max(spoken) < 70
+
+
+def test_batch_of_links(sample, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    path, timings = sample
+    calls = []
+    _fake_youtube(monkeypatch, path, timings, calls)
+    monkeypatch.setattr(worker, "_transcribe", lambda *a, **k: fake_transcript(timings))
+    urls = [f"https://www.youtube.com/watch?v={c}" for c in "abc"]
+    with TestClient(app) as c:
+        too_many = c.post("/api/batch", json={"urls": urls * 2})
+        assert too_many.status_code == 422
+        bad = c.post("/api/batch", json={"urls": [urls[0], "not a link"]})
+        assert bad.status_code == 400 and "Link 2" in bad.json()["detail"]
+        r = c.post("/api/batch", json={"urls": urls + [urls[0]], "settings": {"skip_intro": 0}})  # duplicate dropped
+        assert r.status_code == 200, r.text
+        b = r.json()
+        assert len(b["projects"]) == 3
+        for pid in b["projects"]:
+            assert wait_done(c, pid)["status"] == "done"
+        got = c.get(f"/api/batch/{b['id']}").json()
+        ps = got["projects"]
+        assert [p["source"]["url"] for p in ps] == urls  # in the order they were pasted
+        assert all(p["settings"]["fast"] and p["settings"]["clips"] == 3 for p in ps)
+        counts = [len(p["clips"]) for p in ps]
+        assert all(1 <= n <= 3 for n in counts), counts  # the 80 s sample may not hold 3 separate moments
+        assert all(k["file"] for p in ps for k in p["clips"])
+        z = c.get(f"/api/batch/{b['id']}/zip")
+        assert z.status_code == 200
+        import io
+        import zipfile
+        names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
+        assert len(names) == sum(counts) and names[0].startswith("1_")
+        assert c.get("/api/batch/000000000000").status_code == 404

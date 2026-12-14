@@ -27,7 +27,7 @@ function settings() {
     layout: v("#o-layout"), captions: v("#o-captions") === "1", caption_style: v("#o-style"), accuracy: v("#o-accuracy"),
     focus: v("#o-focus"), skip_intro: +v("#o-skip") || 0, headline: v("#o-headline"),
     headline_text: v("#o-headline-text") || null, zoom: v("#o-zoom") === "1", cut_pauses: v("#o-cut") === "1",
-    range_start: v("#o-from") || null, range_end: v("#o-to") || null,
+    range_start: v("#o-from") || null, range_end: v("#o-to") || null, fast: $("#o-fast").checked,
   };
 }
 function showError(msg) { const e = $("#form-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
@@ -56,12 +56,68 @@ document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () 
   showError("");
 }));
 
+/* Up to 5 links at once. */
+const MAX_LINKS = 5;
+let fastTouched = false;
+$("#o-fast").addEventListener("change", () => { fastTouched = true; updateLinks(); });
+const linkInputs = () => [...document.querySelectorAll("#urls input.url")];
+function updateLinks() {
+  const n = linkInputs().length, filled = linkInputs().filter((i) => i.value.trim()).length;
+  $("#add-link").classList.toggle("hidden", n >= MAX_LINKS);
+  $("#go").textContent = filled > 1 ? `Get clips from ${filled} links` : "Get clips";
+  const hint = $("#batch-hint");
+  hint.classList.toggle("hidden", n < 2);
+  const per = +$("#o-clips").value || 3;
+  hint.textContent = `Each link gets its ${per} best clips (change it in Options → How many clips). ` +
+    `Two videos are worked on at a time${$("#o-fast").checked ? ", and Fast mode downloads only what the clips need" : ""}.`;
+}
+function addLink(value = "") {
+  if (linkInputs().length >= MAX_LINKS) return null;
+  const row = document.createElement("div");
+  row.className = "row url-row";
+  row.innerHTML = `<input class="url" type="url" placeholder="Another YouTube or Twitch link"><button type="button" class="btn rm" title="Remove this link">✕</button>`;
+  const input = $("input", row);
+  input.value = value;
+  input.addEventListener("input", updateLinks);
+  input.addEventListener("paste", pasteMany);
+  $(".rm", row).addEventListener("click", () => { row.remove(); updateLinks(); });
+  $("#urls").appendChild(row);
+  if (!fastTouched) $("#o-fast").checked = true;  // several links: fast mode on, unless you've chosen
+  updateLinks();
+  return input;
+}
+// Pasting several links at once (one per line, or separated by spaces) fills a box for each.
+function pasteMany(e) {
+  const links = (e.clipboardData?.getData("text") || "").match(/https?:\/\/\S+/g) || [];
+  if (links.length < 2) return;
+  e.preventDefault();
+  e.target.value = links[0];
+  links.slice(1).forEach((l) => {
+    const empty = linkInputs().find((i) => !i.value.trim());
+    if (empty) empty.value = l; else addLink(l);
+  });
+  updateLinks();
+}
+$("#url").addEventListener("input", updateLinks);
+$("#url").addEventListener("paste", pasteMany);
+$("#o-clips").addEventListener("change", updateLinks);
+$("#add-link").addEventListener("click", () => addLink()?.focus());
+updateLinks();
+
 $("#link-form").addEventListener("submit", async (e) => {
   e.preventDefault(); showError("");
-  const btn = e.submitter; btn.disabled = true;
+  const urls = linkInputs().map((i) => i.value.trim()).filter(Boolean);
+  if (!urls.length) return;
+  const btn = $("#go"); btn.disabled = true;
   try {
-    const p = await api("/api/projects", { method: "POST", body: JSON.stringify({ url: $("#url").value, settings: settings() }) });
-    $("#url").value = ""; location.hash = `#/p/${p.id}`;
+    if (urls.length > 1) {
+      const b = await api("/api/batch", { method: "POST", body: JSON.stringify({ urls, settings: settings() }) });
+      linkInputs().slice(1).forEach((i) => i.closest(".url-row").remove());
+      $("#url").value = ""; updateLinks(); location.hash = `#/b/${b.id}`;
+    } else {
+      const p = await api("/api/projects", { method: "POST", body: JSON.stringify({ url: urls[0], settings: settings() }) });
+      $("#url").value = ""; updateLinks(); location.hash = `#/p/${p.id}`;
+    }
   } catch (err) { showError(err.message); } finally { btn.disabled = false; }
 });
 
@@ -114,12 +170,32 @@ async function loadHome() {
 }
 
 /* ---------- project ---------- */
+// Only touch the page when something changed, so the regular refresh never disturbs what you're doing.
+// Keep what you're looking at (the box you're typing in, or the first card on screen) in the same spot when
+// things above it change size, e.g. the progress bar appearing. Done here so it works the same in every browser.
+function keepPlace(update) {
+  const act = document.activeElement;
+  const anchor = (act && act !== document.body && act.closest("#clips, #b-list") && act) ||
+    [...document.querySelectorAll("#clips > article, #b-list > .bproj")].find((el) => el.getBoundingClientRect().bottom > 0);
+  const before = anchor ? anchor.getBoundingClientRect().top : null;
+  update();
+  if (anchor && anchor.isConnected && before !== null) {
+    const diff = anchor.getBoundingClientRect().top - before;
+    if (Math.abs(diff) > 1) window.scrollBy(0, diff);
+  }
+}
+function setHTML(el, html) { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
 let current = null;
 const edits = {};
 
 async function loadProject(id) {
   let p;
   try { p = await api(`/api/projects/${id}`); } catch { location.hash = ""; return null; }
+  keepPlace(() => drawProject(p));
+  return p;
+}
+
+function drawProject(p) {
   current = p;
   const run = RUNNING.includes(p.status);
   $("#p-title").textContent = p.title;
@@ -129,7 +205,7 @@ async function loadProject(id) {
   else bits.push(esc(p.source.filename));
   if (info.uploader) bits.push(esc(info.uploader));
   if (media.duration) bits.push(fmt(media.duration) + (info.offset ? ` (from ${fmt(info.offset)})` : ""));
-  $("#p-sub").innerHTML = bits.join(" · ");
+  setHTML($("#p-sub"), bits.join(" · "));
 
   $("#p-status").classList.toggle("hidden", p.status === "done");
   $("#p-msg").textContent = p.status === "failed" ? "Couldn't finish" : p.message;
@@ -141,7 +217,7 @@ async function loadProject(id) {
 
   const notes = (p.notes || []).map((n) => `<div class="note">${esc(n)}</div>`);
   if (p.status === "failed") notes.unshift(`<div class="note err">${esc(p.error || p.message)}</div>`);
-  $("#p-notes").innerHTML = notes.join("");
+  setHTML($("#p-notes"), notes.join(""));
   const isTop = p.source.kind === "top";
   const SRC = { pasted: "from your transcript", youtube: "from YouTube's captions", "youtube-auto": "from YouTube's automatic captions",
                 speech: "from speech recognition" };
@@ -172,10 +248,13 @@ async function loadProject(id) {
 function renderClips(p) {
   const box = $("#clips"), tpl = $("#clip-tpl");
   const vertical = p.settings.format === "vertical";
+  // Remove cards that are out of date FIRST. (Removing them last left them in the way, so every card below got
+  // moved, and moving a card takes the cursor out of its text boxes and stops its video.)
+  const keys = new Set((p.clips || []).map((c) => `${c.n}-${c.version || "pending"}`));
+  [...box.children].forEach((el) => { if (!keys.has(el.dataset.key)) el.remove(); });
   const have = new Map([...box.children].map((el) => [el.dataset.key, el]));
-  const keys = new Set();
   (p.clips || []).forEach((c, idx) => {
-    const key = `${c.n}-${c.version || "pending"}`; keys.add(key);
+    const key = `${c.n}-${c.version || "pending"}`;
     // Only move a card if it's out of place: moving it would take the cursor out of any box you're typing in.
     const place = (node) => { const at = box.children[idx]; if (at !== node) box.insertBefore(node, at || null); };
     if (have.has(key)) { place(have.get(key)); return; }
@@ -235,7 +314,6 @@ function renderClips(p) {
     });
     place(el);
   });
-  [...box.children].forEach((el) => { if (!keys.has(el.dataset.key)) el.remove(); });
 }
 
 function setupEdit(el, p, c) {
@@ -426,26 +504,95 @@ $("#p-delete").addEventListener("click", async () => {
   try { await api(`/api/projects/${current.id}`, { method: "DELETE" }); location.hash = ""; } catch (e) { alert(e.message); }
 });
 
+/* ---------- batch (several links) ---------- */
+async function loadBatch(bid) {
+  let b;
+  try { b = await api(`/api/batch/${bid}`); } catch { location.hash = ""; return null; }
+  let out;
+  keepPlace(() => { out = drawBatch(bid, b); });
+  return out;
+}
+
+function drawBatch(bid, b) {
+  const ps = b.projects, n = ps.length;
+  const done = ps.filter((p) => p.status === "done").length, failed = ps.filter((p) => p.status === "failed").length;
+  const ready = ps.reduce((t, p) => t + (p.clips || []).filter((c) => c.file).length, 0);
+  const planned = ps.reduce((t, p) => t + Math.max((p.clips || []).length, p.settings.clips || 3), 0);
+  const running = ps.some((p) => RUNNING.includes(p.status));
+  $("#b-title").textContent = `${n} links`;
+  $("#b-sub").textContent = `${ps[0].settings.fast ? "⚡ Fast mode · " : ""}${ps[0].settings.clips} clips per link`;
+  $("#b-msg").textContent = running ? `Working: ${done} of ${n} videos done · ${ready} clips ready`
+    : `${ready} clips ready from ${done} of ${n} videos` + (failed ? ` · ${failed} failed (open it to see why)` : "");
+  const pct = running ? Math.min(0.99, ps.reduce((t, p) => t + (p.status === "done" || p.status === "failed" ? 1 : p.progress * 0.9), 0) / n) : 1;
+  $("#b-bar").style.width = `${Math.round(pct * 100)}%`;
+  $("#b-pct").textContent = running ? `${Math.round(pct * 100)}%` : "";
+  $("#b-zip").href = `/api/batch/${bid}/zip`;
+  $("#b-zip").classList.toggle("hidden", !ready);
+  const list = $("#b-list");
+  ps.forEach((p, i) => {
+    let card = list.querySelector(`[data-id="${p.id}"]`);
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "card bproj"; card.dataset.id = p.id;
+      card.innerHTML = `<div class="bhead"><div class="thumb"></div><div class="info"><div class="t"></div>
+        <div class="row between small dim"><span class="msg"></span><span class="badge"></span></div>
+        <div class="bar"><div></div></div></div><a class="btn small" href="#/p/${p.id}">Open &amp; edit →</a></div>
+        <div class="bclips"></div>`;
+      list.appendChild(card);
+    }
+    const run = RUNNING.includes(p.status);
+    if (p.thumb) $(".thumb", card).style.backgroundImage = `url('${p.thumb}')`;
+    $(".t", card).textContent = `${i + 1}. ${p.title}`;
+    $(".t", card).title = p.title;
+    $(".msg", card).textContent = p.status === "done" ? `${p.clips.length} clips` : p.status === "failed" ? (p.error || p.message) : p.message;
+    const badge = $(".badge", card);
+    badge.className = `badge ${p.status === "done" ? "done" : p.status === "failed" ? "failed" : "run"}`;
+    badge.textContent = STATUS_LABEL[p.status] || "Working";
+    $(".bar", card).classList.toggle("hidden", !run);
+    $(".bar > div", card).style.width = `${Math.round(p.progress * 100)}%`;
+    const box = $(".bclips", card), vertical = p.settings.format === "vertical";
+    (p.clips || []).forEach((c, idx) => {
+      const key = `${c.n}-${c.version || "pending"}`;
+      let tile = box.querySelector(`[data-n="${c.n}"]`);
+      if (tile && tile.dataset.key === key) return;
+      const fresh = document.createElement("div");
+      fresh.className = "btile" + (vertical ? "" : " landscape"); fresh.dataset.n = c.n; fresh.dataset.key = key;
+      const src = c.file ? `/api/projects/${p.id}/clips/${c.file}` : "";
+      fresh.innerHTML = (c.file
+        ? `<video controls preload="none" playsinline src="${src}?v=${c.version}" poster="${src.replace(".mp4", ".jpg")}?v=${c.version}"></video>`
+        : `<div class="wait"><div><div class="spinner"></div>Making this clip…</div></div>`) +
+        `<div class="tb"><div class="row between small"><b>#${idx + 1} · ${Math.round(c.duration)}s</b><span class="dim">Score ${c.score}</span></div>
+         ${c.quote ? `<div class="q">“${esc(c.quote)}”</div>` : ""}
+         ${c.file ? `<a class="btn small primary" href="${src}?download=1">Download</a>` : ""}</div>`;
+      if (tile) tile.replaceWith(fresh); else box.appendChild(fresh);
+    });
+  });
+  return { running };
+}
+
 /* ---------- routing + polling ---------- */
 async function poll() {
   clearTimeout(pollTimer);
   const m = location.hash.match(/^#\/p\/([a-f0-9]{12})$/);
+  const mb = location.hash.match(/^#\/b\/([a-f0-9]{12})$/);
   const isTop = location.hash === "#/top";
-  $("#home").classList.toggle("hidden", !!m || isTop);
+  $("#home").classList.toggle("hidden", !!m || !!mb || isTop);
   $("#project").classList.toggle("hidden", !m);
+  $("#batch").classList.toggle("hidden", !mb);
   $("#top").classList.toggle("hidden", !isTop);
   updateTrayCount();
   if (isTop) { renderTop(); return; }
   let busy = false;
   try {
     if (m) { const p = await loadProject(m[1]); busy = p && RUNNING.includes(p.status); }
+    else if (mb) { const r = await loadBatch(mb[1]); busy = !!r?.running; }
     else { const list = await loadHome(); busy = list.some((p) => RUNNING.includes(p.status)); }
   } catch { busy = true; }
   pollTimer = setTimeout(poll, busy ? 1500 : 8000);
 }
 window.addEventListener("hashchange", () => {
   $("#p-tr").dataset.opened = ""; $("#p-tr-msg").textContent = "";
-  $("#clips").innerHTML = ""; $("#top-out").dataset.key = ""; window.scrollTo(0, 0);
+  $("#clips").innerHTML = ""; $("#b-list").innerHTML = ""; $("#p-notes").dataset.html = ""; $("#p-sub").dataset.html = ""; $("#top-out").dataset.key = ""; window.scrollTo(0, 0);
   if (location.hash === "#/top") loadPool();
   poll();
 });

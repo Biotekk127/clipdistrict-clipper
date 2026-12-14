@@ -1,4 +1,4 @@
-"""One background worker: processes projects one at a time so the computer stays responsive."""
+"""Background workers: two videos are worked on at a time (one can download while another renders)."""
 from __future__ import annotations
 
 import json
@@ -7,15 +7,21 @@ import queue
 import threading
 import time
 import traceback
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app import analyze, captions, posts, store, subs
-from app.download import DownloadError, fetch
-from app.media import MediaError, extract_speech_audio, probe, thumbnail
+from app.download import DownloadError, fetch, fetch_audio, fetch_section
+from app.media import MediaError, extract_speech_audio, locate, probe, thumbnail
 from app.render import concat, render
 
 log = logging.getLogger("clipper")
 _q: queue.Queue = queue.Queue()
+WORKERS = 2          # videos worked on at the same time
+FAST_PARALLEL = 3    # clips of one video downloaded/made at the same time in fast mode
+PAD = 4.0            # fast mode: extra seconds downloaded around each clip, so it can be nudged later
+_speech_lock = threading.Lock()  # one speech model, used by one job at a time
 
 # Replaced in tests; the real one lives in app.transcribe.
 def _transcribe(*args, **kwargs):
@@ -23,12 +29,18 @@ def _transcribe(*args, **kwargs):
     return transcribe(*args, **kwargs)
 
 
+def _speech(*args, **kwargs):
+    with _speech_lock:
+        return _transcribe(*args, **kwargs)
+
+
 def submit(kind: str, pid: str, **payload) -> None:
     _q.put((kind, pid, payload))
 
 
 def start() -> None:
-    threading.Thread(target=_loop, name="clip-worker", daemon=True).start()
+    for i in range(WORKERS):
+        threading.Thread(target=_loop, name=f"clip-worker-{i}", daemon=True).start()
 
 
 def _loop() -> None:
@@ -78,33 +90,41 @@ def process(pid: str) -> None:
     proj = store.get(pid)
     d = store.project_dir(pid)
     s = proj["settings"]
+    fast = bool(s.get("fast"))
+    is_url = proj["source"]["kind"] == "url"
     rs, re_ = parse_time(s.get("range_start")), parse_time(s.get("range_end"))
     if rs is not None and re_ is not None and re_ <= rs:
         raise MediaError("The 'to' time must be after the 'from' time.")
     for f in (d / "clips").glob("*"):
         f.unlink()
+    for f in d.glob("part_*"):
+        f.unlink()
     store.update(pid, clips=[], notes=[], error=None, progress=0.0)
 
-    # 1. Get the video
-    src = next((f for f in d.glob("source.*") if f.suffix not in (".part", ".ytdl")), None)
+    # 1. Get the video. Fast mode only downloads the sound to find the moments, then just the clips' video.
+    src = _source(d)
+    scan = src or (_audio(d) if fast else None)  # the file the moments are found in
     offset = 0.0  # where the downloaded file starts within the original video
     info = proj.get("info") or {}
-    if proj["source"]["kind"] == "url" and not src:
-        _status(pid, "downloading", "Downloading video", 0)
+    if is_url and not scan:
+        what = "Downloading the sound (fast mode)" if fast else "Downloading video"
+        _status(pid, "downloading", what, 0)
         section = (rs or 0.0, re_ if re_ is not None else float("inf")) if (rs is not None or re_ is not None) else None
-        got = fetch(proj["source"]["url"], d, lambda p: _status(pid, "downloading", "Downloading video",
-                                                                 p if p is not None else None), section)
-        src = got.pop("path")
+        get = fetch_audio if fast else fetch
+        got = get(proj["source"]["url"], d, lambda p: _status(pid, "downloading", what, p if p is not None else None),
+                  section)
+        scan = got.pop("path")
+        src = None if fast else scan
         offset = (rs or 0.0) if section else 0.0
         info = {**got, "offset": offset}
         store.update(pid, title=got["title"], info=info)
-    elif proj["source"]["kind"] == "url":
+    elif is_url:
         offset = float(info.get("offset") or 0.0)
-    if not src or not src.exists():
+    if not scan or not scan.exists():
         raise MediaError("The source video is missing. Delete this project and add the video again.")
 
     _status(pid, "preparing", "Reading video", 0)
-    meta = probe(src)
+    meta = probe(scan, need_video=src is not None)
     store.update(pid, media=meta)
     # Analysis range in the downloaded file's own timeline.
     lo, hi = 0.0, meta["duration"]
@@ -126,16 +146,18 @@ def process(pid: str) -> None:
 
     # 2. What's being said. In order: a transcript the user pasted (their manual backup), YouTube's own
     #    captions (fetched automatically, free), then free local speech recognition. If all fail, keep going
-    #    with audio and visual signals only.
+    #    with audio and visual signals only. Fast mode runs speech recognition on the chosen clips only.
     transcript, source = None, None
     notes = [notes_intro] if notes_intro else []
+    if fast:
+        notes.append("Fast mode: only the sound was scanned and only the clips' video was downloaded.")
     user_tf = d / "transcript_user.json"
     if user_tf.exists():
         transcript = subs.to_file_time(json.loads(user_tf.read_text()), offset, lo, hi)
         source = "pasted" if transcript else None
         if not transcript:
             notes.append("The transcript you pasted doesn't cover this part of the video, so it wasn't used.")
-    if transcript is None and proj["source"]["kind"] == "url":
+    if transcript is None and is_url:
         _status(pid, "transcribing", "Getting YouTube's captions", 0)
         try:
             yt = subs.fetch_youtube(proj["source"]["url"])
@@ -143,13 +165,16 @@ def process(pid: str) -> None:
             source = yt["source"] if transcript else None
         except Exception as e:
             log.warning("caption fetch failed: %s", e)
-    if transcript is None and meta["has_audio"]:
+    speech_later = False
+    if transcript is None and meta["has_audio"] and fast:
+        speech_later = bool(s.get("captions", True))
+    elif transcript is None and meta["has_audio"]:
         try:
             audio = d / "speech.opus"
-            extract_speech_audio(src, audio, lo, hi)
-            transcript = _transcribe(audio, s.get("accuracy", "fast"), store.MODELS, duration, lo,
-                                     lambda p: _status(pid, "transcribing", "Transcribing speech", p),
-                                     lambda m: _status(pid, "transcribing", m, 0))
+            extract_speech_audio(scan, audio, lo, hi)
+            transcript = _speech(audio, s.get("accuracy", "fast"), store.MODELS, duration, lo,
+                                 lambda p: _status(pid, "transcribing", "Transcribing speech", p),
+                                 lambda m: _status(pid, "transcribing", m, 0))
             audio.unlink(missing_ok=True)
             source = "speech" if transcript and transcript.get("segments") else None
         except Exception as e:  # model download failed, no internet, etc.
@@ -159,18 +184,12 @@ def process(pid: str) -> None:
                          "transcript below to add captions. " + _short(e))
     elif transcript is None:
         notes.append("This video has no audio track, so clips were picked from on-screen action only.")
-    if transcript:
-        (d / "transcript.json").write_text(json.dumps(transcript))
-        notes.insert(0, CAPTION_SOURCES.get(source, "Captions ready."))
-    else:
-        (d / "transcript.json").unlink(missing_ok=True)
-    store.update(pid, caption_source=source)
 
     # 3. Find the best moments
     _status(pid, "analyzing", "Finding the best moments", 0.2)
-    db = analyze.loudness_per_second(src, lo, hi)
+    db = analyze.loudness_per_second(scan, lo, hi) if meta["has_audio"] else analyze.np.full(int(duration) + 1, -90.0)
     _status(pid, "analyzing", "Finding the best moments", 0.5)
-    scenes = analyze.scene_changes(src, lo, hi)
+    scenes = [] if fast else analyze.scene_changes(scan, lo, hi)  # scene scanning decodes the whole video
     heat = [{**h, "start": h["start"] - offset, "end": h["end"] - offset} for h in info.get("heatmap") or []]
     sig = analyze.build_signals(db, lo, transcript, scenes, heat or None)
     if info.get("heatmap"):
@@ -185,6 +204,15 @@ def process(pid: str) -> None:
     if not picks:
         raise MediaError("Couldn't find any clip-worthy moments. Try a longer video or shorter clip lengths.")
 
+    if speech_later:  # fast mode: captions for just the chosen clips
+        transcript, source = _speech_for(pid, d, scan, picks, s, notes)
+    if transcript:
+        (d / "transcript.json").write_text(json.dumps(transcript))
+        notes.insert(0, CAPTION_SOURCES.get(source, "Captions ready."))
+    else:
+        (d / "transcript.json").unlink(missing_ok=True)
+    store.update(pid, caption_source=source)
+
     # 4. Show the ranked moments right away, then make each clip.
     title = info.get("title") or ""  # uploads: file names make poor titles/hashtags, so leave them out
     clips = []
@@ -195,16 +223,69 @@ def process(pid: str) -> None:
         clip["style"] = default_style(s, clip)
         clips.append(clip)
     store.update(pid, clips=clips, notes=notes)
-    for i, clip in enumerate(clips, 1):
-        _status(pid, "rendering", f"Making clip {i} of {len(clips)}", (i - 1) / len(clips))
-        _render_one(d, src, meta, s, transcript, clip)
-        store.update(pid, clips=clips)
+    proj = store.get(pid)
+    if fast:
+        _make_parallel(pid, d, proj, s, transcript, clips)
+    else:
+        for i, clip in enumerate(clips, 1):
+            _status(pid, "rendering", f"Making clip {i} of {len(clips)}", (i - 1) / len(clips))
+            _render_one(d, *_clip_source(proj, d, clip), s, transcript, clip)
+            store.update(pid, clips=clips)
     if not (d / "thumb.jpg").exists():
         try:
-            thumbnail(src, picks[0]["peak"], d / "thumb.jpg")
-        except MediaError:
+            f, shift, _ = _clip_source(proj, d, clips[0])
+            thumbnail(f, picks[0]["peak"] - shift, d / "thumb.jpg")
+        except (MediaError, DownloadError):
             pass
     store.update(pid, status="done", message=f"{len(clips)} clips ready", progress=1.0, notes=notes)
+
+
+def _make_parallel(pid: str, d: Path, proj: dict, s: dict, transcript: dict | None, clips: list[dict]) -> None:
+    """Fast mode: download and make several clips at once. Each job works on its own copy of the clip."""
+    lock = threading.Lock()
+    done = [0]
+    _status(pid, "rendering", f"Making {len(clips)} clips at once", 0)
+
+    def one(clip: dict) -> None:
+        c = dict(clip)
+        _render_one(d, *_clip_source(proj, d, c), s, transcript, c)
+        with lock:
+            clip.update(c)
+            done[0] += 1
+            store.update(pid, clips=clips, message=f"Made {done[0]} of {len(clips)} clips",
+                         progress=round(done[0] / len(clips), 3))
+
+    with ThreadPoolExecutor(FAST_PARALLEL) as pool:
+        for f in [pool.submit(one, c) for c in clips]:
+            f.result()  # re-raise the first failure
+
+
+def _speech_for(pid: str, d: Path, scan: Path, picks: list[dict], s: dict, notes: list[str]):
+    """Fast mode: run speech recognition on each chosen clip (plus a little either side) instead of the whole
+    video. Returns (transcript, source)."""
+    segs: list[dict] = []
+    language = None
+    try:
+        spans = sorted((max(0.0, p["start"] - 1.0), p["end"] + 1.0) for p in picks)
+        total = sum(b - a for a, b in spans)
+        done = 0.0
+        for a, b in spans:
+            audio = d / "speech.opus"
+            extract_speech_audio(scan, audio, a, b)
+            t = _speech(audio, s.get("accuracy", "fast"), store.MODELS, b - a, a,
+                        lambda p, done=done, w=b - a: _status(pid, "transcribing", "Transcribing the clips",
+                                                              (done + p * w) / max(total, 1e-6)),
+                        lambda m: _status(pid, "transcribing", m, None))
+            audio.unlink(missing_ok=True)
+            segs += [g for g in (t or {}).get("segments") or [] if not segs or g["start"] >= segs[-1]["end"] - 0.01]
+            language = language or (t or {}).get("language")
+            done += b - a
+    except Exception as e:
+        log.warning("transcription failed: %s", e)
+        notes.append("No captions were found for this video and speech couldn't be transcribed, so the clips "
+                     "have no captions. Paste the video's transcript below to add captions. " + _short(e))
+        return None, None
+    return ({"segments": segs, "language": language}, "speech") if segs else (None, None)
 
 
 CAPTION_SOURCES = {
@@ -232,12 +313,14 @@ def clip_words(transcript: dict | None, clip: dict) -> list[dict]:
     return analyze.words_between(transcript, clip["start"], clip["end"])
 
 
-def _render_one(d: Path, src: Path, meta: dict, s: dict, transcript: dict | None, clip: dict) -> None:
+def _render_one(d: Path, src: Path, shift: float, meta: dict, s: dict, transcript: dict | None,
+                clip: dict) -> None:
+    """shift: where `src` starts in the project's timeline (0 for a full video, the section start in fast mode)."""
     out = d / "clips" / f"clip_{clip['n']}.mp4"
     st = {**default_style(s, clip), **(clip.get("style") or {})}
     words = clip_words(transcript, clip) if st["captions"] else []
     t0 = time.time()
-    final = render(src, clip["start"], clip["end"], out, s["format"], s["layout"], words,
+    final = render(src, clip["start"] - shift, clip["end"] - shift, out, s["format"], s["layout"], words,
                    meta["width"], meta["height"], meta["has_audio"], st["caption_style"],
                    src_fps=meta.get("fps") or 30, zooms=clip.get("zooms") if st["zoom"] else None,
                    cut_pauses=st["cut_pauses"], headline=st["headline"], headline_style=st["headline_style"])
@@ -252,6 +335,38 @@ def _source(d: Path) -> Path | None:
     return next((f for f in d.glob("source.*") if f.suffix not in (".part", ".ytdl")), None)
 
 
+def _audio(d: Path) -> Path | None:
+    return next((f for f in d.glob("audio.*") if f.suffix not in (".part", ".ytdl")), None)
+
+
+def _clip_source(proj: dict, d: Path, clip: dict) -> tuple[Path, float, dict]:
+    """The video file a clip is cut from, where that file starts in the project's timeline, and its details.
+    Fast mode keeps a short piece of video per clip, downloading (or re-downloading) it when needed."""
+    full = _source(d)
+    if full:
+        return full, 0.0, (proj.get("media") if (proj.get("media") or {}).get("width") else None) or probe(full)
+    if proj["source"]["kind"] != "url":
+        raise MediaError("The source video is missing. Delete this project and add the video again.")
+    sec = clip.get("section") or {}
+    old = d / sec["file"] if sec.get("file") else None
+    if old and old.exists() and sec["start"] <= clip["start"] + 0.01 and sec["end"] >= clip["end"] - 0.01:
+        return old, float(sec["start"]), sec["media"]
+    offset = float((proj.get("info") or {}).get("offset") or 0.0)
+    a, b = max(0.0, clip["start"] - PAD), clip["end"] + PAD
+    path = fetch_section(proj["source"]["url"], d, f"part_{clip['n']}_{uuid.uuid4().hex[:6]}", a + offset, b + offset)
+    audio = _audio(d)
+    found = locate(path, audio, a) if audio else None  # match the sound, so captions land on the right frame
+    start = found if found is not None else a
+    meta = probe(path)
+    if start > clip["start"] + 0.01 or start + meta["duration"] < clip["end"] - 0.01:
+        path.unlink(missing_ok=True)
+        raise MediaError("The downloaded piece of video didn't cover this clip. Click Redo to try again.")
+    if old and old != path:
+        old.unlink(missing_ok=True)
+    clip["section"] = {"file": path.name, "start": start, "end": round(start + meta["duration"], 3), "media": meta}
+    return path, start, meta
+
+
 def _transcript(d: Path) -> dict | None:
     tf = d / "transcript.json"
     return json.loads(tf.read_text()) if tf.exists() else None
@@ -261,12 +376,8 @@ def rerender(pid: str, n: int, start: float | None = None, end: float | None = N
              style: dict | None = None, caption_text: str | None = None) -> None:
     proj = store.get(pid)
     d = store.project_dir(pid)
-    src = _source(d)
-    if not src:
-        raise MediaError("The source video is missing, so this clip can't be changed.")
     clips = proj["clips"]
     clip = next(c for c in clips if c["n"] == n)
-    meta = proj.get("media") or probe(src)
     transcript = _transcript(d)
     if start is not None and end is not None:
         old_start = clip["start"]
@@ -293,7 +404,7 @@ def rerender(pid: str, n: int, start: float | None = None, end: float | None = N
             base = [w for w in base if clip["start"] - 0.05 <= w["start"] and w["end"] <= clip["end"] + 0.05]
         clip["words"] = captions.retime(base, caption_text) if base else None
     _status(pid, "rendering", f"Updating clip {n}", 0.5)
-    _render_one(d, src, meta, proj["settings"], transcript, clip)
+    _render_one(d, *_clip_source(proj, d, clip), proj["settings"], transcript, clip)
     store.update(pid, clips=clips, status="done", message=f"{len(clips)} clips ready", progress=1.0)
 
 
@@ -304,11 +415,10 @@ def _resolve_item(item: dict, max_sec: float, accuracy: str, want_words: bool) -
     if item["kind"] == "clip":
         p = store.get(item["project"])
         d = store.project_dir(p["id"])
-        src = _source(d)
         clip = next((c for c in p["clips"] if c["n"] == int(item["n"])), None)
-        if not src or not clip:
+        if not clip:
             raise MediaError("One of the clips in this list was deleted. Remove it from the list and try again.")
-        meta = p.get("media") or probe(src)
+        src, shift, meta = _clip_source(p, d, dict(clip))
         start, end = clip["start"], clip["end"]
         if end - start > max_sec:  # keep the big moment in
             peak = clip.get("peak", start)
@@ -318,8 +428,8 @@ def _resolve_item(item: dict, max_sec: float, accuracy: str, want_words: bool) -
         words = clip_words(_transcript(d), part) if want_words else []
         zooms = [round(z + clip["start"] - start, 2) for z in clip.get("zooms") or []
                  if 1.0 <= z + clip["start"] - start <= (end - start) - 2.5]
-        return {"src": src, "meta": meta, "start": start, "end": end, "words": words, "zooms": zooms,
-                "uploader": (p.get("info") or {}).get("uploader")}
+        return {"src": src, "meta": meta, "start": start - shift, "end": end - shift, "words": words,
+                "zooms": zooms, "uploader": (p.get("info") or {}).get("uploader")}
     up = store.upload_dir(item["id"])
     src = _source(up)
     if not src:
@@ -331,7 +441,7 @@ def _resolve_item(item: dict, max_sec: float, accuracy: str, want_words: bool) -
         try:
             audio = up / "speech.opus"
             extract_speech_audio(src, audio, 0, meta["duration"])
-            transcript = _transcribe(audio, accuracy, store.MODELS, meta["duration"], 0, lambda p: None,
+            transcript = _speech(audio, accuracy, store.MODELS, meta["duration"], 0, lambda p: None,
                                      lambda m: None)
             audio.unlink(missing_ok=True)
             (up / "transcript.json").write_text(json.dumps(transcript))
