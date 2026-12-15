@@ -752,3 +752,197 @@ def test_batch_of_links(sample, monkeypatch):
         names = zipfile.ZipFile(io.BytesIO(z.content)).namelist()
         assert len(names) == sum(counts) and names[0].startswith("1_")
         assert c.get("/api/batch/000000000000").status_code == 404
+
+
+# ---------- marathon, part series, platforms, upload kit ----------
+
+def _long_signals(seed):
+    from tests.sample import fake_long
+    tr, db = fake_long(seed=seed)
+    return tr, db, analyze.build_signals(db, 0, tr, [], None)
+
+
+def _inside_a_line(tr, t):
+    return any(s["start"] + 0.05 < t < s["end"] - 0.05 for s in tr["segments"])
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_marathon_clips_are_long_capped_and_never_cut_mid_sentence(seed):
+    tr, db, sig = _long_signals(seed)
+    yt = analyze.pick_marathon(sig, 30, len(db), tr, 3, max_len=180)
+    assert yt
+    for c in yt:
+        assert 60 <= c["duration"] <= 180, c
+        assert c["start"] >= 30 and c["kind"] == "marathon"
+        assert not _inside_a_line(tr, c["start"]) and not _inside_a_line(tr, c["end"])
+    assert [c["score"] for c in yt] == sorted([c["score"] for c in yt], reverse=True)
+    for a in yt:  # separate clips don't overlap
+        for b in yt:
+            assert a is b or a["end"] <= b["start"] or b["end"] <= a["start"]
+    tt = analyze.pick_marathon(sig, 30, len(db), tr, 3, max_len=240)
+    assert all(60 <= c["duration"] <= 240 for c in tt)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_series_parts_are_back_to_back_and_in_story_order(seed):
+    tr, db, sig = _long_signals(seed)
+    parts = analyze.pick_series(sig, 30, len(db), tr, parts=0, part_len="normal")
+    assert 3 <= len(parts) <= 5
+    for i, c in enumerate(parts, 1):
+        assert c["part"] == i and c["parts"] == len(parts) and c["kind"] == "series"
+        assert 40 <= c["duration"] <= 110, c
+        assert not _inside_a_line(tr, c["start"]) and not _inside_a_line(tr, c["end"])
+    for a, b in zip(parts, parts[1:]):
+        # The next part picks up where the last one stopped: nothing said in between is left out
+        # (a silent stretch between parts may be skipped).
+        assert b["start"] >= a["end"]
+        assert not any(a["end"] < sg["start"] < b["start"] - 0.3 for sg in tr["segments"]), (a, b)
+    four = analyze.pick_series(sig, 30, len(db), tr, parts=4, part_len="short")
+    assert len(four) == 4 and all(c["duration"] <= 90 for c in four)
+
+
+def test_post_text_numbers_parts_and_follows_the_platform():
+    from app import posts
+
+    def mk(platform, dur, part=None, parts=None):
+        clip = {"quote": "no way bro he stole the car", "reasons": ["Big reaction"], "start": 100.0,
+                "end": 100.0 + dur, "peak": 110.0, "duration": dur}
+        if part:
+            clip.update(part=part, parts=parts)
+        return posts.build(clip, "no way bro he stole the car", "Joe reacts", "Joe Bart", 1,
+                           "https://www.youtube.com/watch?v=abc", platform=platform)
+    p2 = mk("tiktok", 70, 2, 3)
+    assert "(Part 2)" in p2["youtube"][0]
+    assert p2["tiktok"][0].startswith("Part 2") and "on my page 👉" in p2["tiktok"][0] and "#part2" in p2["tiktok"][0]
+    assert p2["description"][0].startswith("Part 2 of 3") and "next Short" in p2["description"][0]
+    last = mk("youtube", 70, 3, 3)
+    assert "(Final Part)" in last["youtube"][0] and all("#shorts" in t for t in last["youtube"])
+    assert all("#shorts" not in t for t in mk("tiktok", 200)["youtube"])
+    assert posts.next_part_line(1, 3, "youtube") == "Part 2 in the next Short 👉"
+    assert posts.next_part_line(3, 3, "tiktok") is None
+
+
+def _rgb(f, at, crop, tmp_path, name):
+    import numpy as np
+    img = tmp_path / f"{name}.rgb"
+    w, h, x, y = crop
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", str(f), "-frames:v", "1", "-vf",
+                    f"crop={w}:{h}:{x}:{y},format=rgb24", "-f", "rawvideo", str(img)], check=True)
+    return np.frombuffer(img.read_bytes(), np.uint8).reshape(h, w, 3).astype(int)
+
+
+def test_part_label_and_next_part_card_are_drawn(sample, tmp_path):
+    from app import media
+    from app.render import render
+    path, _ = sample
+    m = media.probe(path)
+    kw = dict(fmt="vertical", layout="fit", words=[], src_w=m["width"], src_h=m["height"], has_audio=True)
+    plain, part = tmp_path / "plain.mp4", tmp_path / "part.mp4"
+    render(path, 10, 30, plain, **kw)
+    dur = render(path, 10, 30, part, **kw, part_label="Part 1 🎬", end_card="Part 2 on my page 👉")
+    label = (1080, 110, 0, 140)
+    diff = abs(_rgb(part, 3, label, tmp_path, "a") - _rgb(plain, 3, label, tmp_path, "b")).mean()
+    assert diff > 15, diff  # the white 'Part 1' pill is there the whole time
+    mid = (1080, 300, 0, 810)
+    changed = lambda at: (abs(_rgb(part, at, mid, tmp_path, "c") - _rgb(plain, at, mid, tmp_path, "d")).sum(2)  # noqa: E731
+                          > 60).mean()
+    assert changed(dur - 0.6) > 0.08, changed(dur - 0.6)  # 'Part 2 on my page 👉' at the end
+    assert changed(3) < 0.01                                 # and not before
+
+
+def test_3d_emoji_are_used_with_a_fallback(tmp_path):
+    from app import overlays
+    assert overlays.EMOJI3D.is_dir() and len(list(overlays.EMOJI3D.glob("*.png"))) > 150
+    assert (overlays.EMOJI3D / "LICENSE").exists()
+    assert overlays.emoji_key("😭") and (overlays.EMOJI3D / f"{overlays.emoji_key('😭')}.png").exists()
+    for e in ("😭", "👍🏽", "🫠", "🏁"):  # bundled, a skin tone (falls back to the base emoji), maybe missing
+        im = overlays.emoji_image(e, 120)
+        assert im is not None and im.size[1] >= 100, e
+    w, h = overlays.pill_png("Final Part 🏁", tmp_path / "p.png")
+    assert w > h > 40
+
+
+def test_series_marathon_and_upload_kit_end_to_end(sample, monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    path, timings = sample
+    monkeypatch.setattr(worker, "_transcribe", lambda *a, **k: fake_transcript(timings))
+    # A Part series for TikTok from the 80-second sample: 2+ short parts, back to back, labelled.
+    pid = make_project(path, mode="series", platform="tiktok", part_len="short", skip_intro=0, clips=0)
+    worker.process(pid)
+    p = store.get(pid)
+    assert p["status"] == "done", p.get("error")
+    parts = sorted(p["clips"], key=lambda c: c["part"])
+    assert len(parts) >= 2 and [c["part"] for c in parts] == list(range(1, len(parts) + 1))
+    assert parts[0]["style"]["part_label"].startswith("Part 1") and parts[-1]["style"]["part_label"] == "Final Part 🏁"
+    assert parts[0]["style"]["end_card"].endswith("on my page 👉") and not parts[-1]["style"].get("end_card")
+    assert "#part1" in parts[0]["posts"]["tiktok"][0]
+    for c in parts:
+        info = ffprobe(store.project_dir(pid) / "clips" / c["file"])
+        v = next(s for s in info["streams"] if s["codec_type"] == "video")
+        assert (v["width"], v["height"], v["codec_name"]) == (1080, 1920, "h264")
+
+    # A YouTube marathon: one long clip with the cold open in front.
+    mid = make_project(path, mode="marathon", platform="youtube", skip_intro=0, clips=1)
+    worker.process(mid)
+    m = store.get(mid)
+    assert m["status"] == "done", m.get("error")
+    [mc] = m["clips"]
+    assert mc["duration"] >= 40 and mc["style"]["cold_open"] and mc.get("cold_open")
+    real = float(ffprobe(store.project_dir(mid) / "clips" / mc["file"])["format"]["duration"])
+    assert real <= 180 and abs(real - mc["final_duration"]) < 0.5, (real, mc)  # final length includes the cold open
+    assert 2.0 <= mc["cold_open"] <= 3.0
+
+    with TestClient(app) as c:
+        # YouTube mode won't make anything longer than a Short
+        bad = c.post("/api/projects", json={"url": "https://youtu.be/x", "settings": {"platform": "youtube", "max_len": 240}})
+        assert bad.status_code == 422 and "180" in bad.text
+        ok = c.post("/api/projects", json={"url": "https://youtu.be/x", "settings": {"platform": "tiktok", "max_len": 240,
+                                                                                    "clips": 1}})
+        assert ok.status_code == 200
+        c.delete(f"/api/projects/{ok.json()['id']}")
+
+        k = c.get(f"/api/projects/{pid}/kit").json()
+        assert k["title"] and not k["custom"] and len(k["clips"]) == len(parts)
+        assert [x["file"] for x in k["clips"]][:2] == ["01 Part 1.mp4", "02 Part 2.mp4" if len(parts) > 2 else "02 Final Part.mp4"]
+        assert k["clips"][0]["when"] == "Post first"
+        r = c.put(f"/api/projects/{pid}/kit", json={"title": "Joe Bart can't stop laughing 😭", "description": "Credit: Joe",
+                                                    "caption": "he lost it 💀 #joebart"})
+        assert r.status_code == 200 and r.json()["custom"]
+        k = r.json()["clips"]
+        assert k[0]["title"].startswith("Joe Bart can't stop laughing 😭 (Part 1)")
+        assert k[-1]["title"].startswith("Joe Bart can't stop laughing 😭 (Final Part)")
+        assert all("#shorts" not in x["title"] for x in k)  # TikTok mode
+        assert k[0]["caption"].startswith("Part 1") and "he lost it 💀 #joebart" in k[0]["caption"]
+        z = c.get(f"/api/projects/{pid}/kit.zip")
+        assert z.status_code == 200
+        zf = zipfile.ZipFile(io.BytesIO(z.content))
+        names = zf.namelist()
+        assert names[0] == "01 Part 1.mp4" and "POST-THIS.html" in names and "captions.txt" in names
+        assert len([n for n in names if n.endswith(".mp4")]) == len(parts)
+        page = zf.read("POST-THIS.html").decode()
+        assert "Joe Bart can&#x27;t stop laughing" in page and "Copy" in page and "01 Part 1.mp4" in page
+        assert "he lost it 💀 #joebart" in zf.read("captions.txt").decode()
+        assert c.delete(f"/api/projects/{pid}/kit").json()["custom"] is False
+        assert c.get(f"/api/projects/{mid}/kit").json()["clips"][0]["file"] == "01 Clip 1.mp4"
+        empty = make_project(path)
+        assert c.get(f"/api/projects/{empty}/kit.zip").status_code == 409
+
+
+def test_batch_clip_count_follows_the_clip_type(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    monkeypatch.setattr(worker, "submit", lambda *a, **k: None)
+    urls = ["https://www.youtube.com/watch?v=a", "https://www.youtube.com/watch?v=b"]
+    with TestClient(app) as c:
+        for mode, want in (("moments", 3), ("marathon", 1), ("series", 1)):
+            b = c.post("/api/batch", json={"urls": urls, "settings": {"mode": mode, "platform": "tiktok"}}).json()
+            ps = [c.get(f"/api/projects/{pid}").json() for pid in b["projects"]]
+            assert all(p["settings"]["clips"] == want and p["settings"]["mode"] == mode and p["settings"]["fast"]
+                       for p in ps), mode
+        assert c.post("/api/batch", json={"urls": urls, "settings": {"mode": "series", "parts": 1}}).status_code == 422

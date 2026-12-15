@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import learn, store, subs, worker
+from app import kit, learn, store, subs, worker
 from app.download import DownloadError, validate_url
 from app.media import MediaError, probe, thumbnail
 
@@ -43,6 +43,10 @@ class Settings(BaseModel):
     clips: int = Field(0, ge=0, le=20)  # 0 = automatic, based on video length
     min_len: float = Field(15, ge=5, le=180)
     max_len: float = Field(60, ge=10, le=300)
+    platform: Literal["youtube", "tiktok"] = "youtube"
+    mode: Literal["moments", "marathon", "series"] = "moments"
+    parts: int = Field(0, ge=0, le=6)  # Part series: how many parts (0 = automatic, 3-5)
+    part_len: Literal["short", "normal", "long"] = "normal"
     format: Literal["vertical", "original"] = "vertical"
     layout: Literal["fit", "fill"] = "fit"
     captions: bool = True
@@ -62,6 +66,11 @@ class Settings(BaseModel):
     def check(self):
         if self.max_len < self.min_len:
             raise ValueError("Longest clip length must be at least the shortest length.")
+        if self.platform == "youtube" and self.max_len > worker.SHORTS_MAX:
+            raise ValueError("YouTube Shorts can be at most 3 minutes, so the longest clip can be 180 seconds. "
+                             "Switch to TikTok mode for longer clips.")
+        if self.parts == 1:
+            raise ValueError("A series needs at least 2 parts.")
         for v in (self.range_start, self.range_end):
             if v:
                 worker.parse_time(v)
@@ -80,6 +89,12 @@ BATCH_CLIPS = 3  # clips per link when "How many clips" is Auto
 class Batch(BaseModel):
     urls: list[str] = Field(..., min_length=1, max_length=MAX_BATCH)
     settings: Settings = Settings(fast=True)
+
+
+class KitText(BaseModel):
+    title: str = Field(..., max_length=100)
+    description: str = Field("", max_length=4500)
+    caption: str = Field("", max_length=2000)
 
 
 class ClipStyle(BaseModel):
@@ -214,7 +229,7 @@ def from_links(body: Batch):
     if "fast" not in body.settings.model_fields_set:
         s["fast"] = True  # several links: fast mode unless asked otherwise
     if s["clips"] <= 0:
-        s["clips"] = BATCH_CLIPS
+        s["clips"] = BATCH_CLIPS if s["mode"] == "moments" else 1  # marathon: 1 long clip; series: 1 series
     bid = uuid.uuid4().hex[:12]
     ids = []
     for i, u in enumerate(urls):
@@ -429,6 +444,47 @@ def zip_clips(pid: str):
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/zip",
                              headers={"Content-Disposition": f'attachment; filename="{_safe(p["title"])}_clips.zip"'})
+
+
+@app.get("/api/projects/{pid}/kit")
+def get_kit(pid: str):
+    p = _get(pid)
+    return {**kit.kit_for(p), "custom": bool(p.get("kit")),
+            "clips": [{"file": name, "when": kit.when(h), "n": c["n"], "part": c.get("part"), **t}
+                      for name, _, t, _, c, h in kit.entries([p], lambda i: store.project_dir(i) / "clips")]}
+
+
+@app.put("/api/projects/{pid}/kit")
+def save_kit(pid: str, body: KitText):
+    _get(pid)
+    store.update(pid, kit=body.model_dump())
+    return get_kit(pid)
+
+
+@app.delete("/api/projects/{pid}/kit")
+def reset_kit(pid: str):
+    _get(pid)
+    store.update(pid, kit=None)
+    return get_kit(pid)
+
+
+def _kit_response(projects: list[dict], name: str):
+    if not any(c.get("file") for p in projects for c in p.get("clips") or []):
+        raise HTTPException(409, "No clips are ready yet.")
+    data = kit.build_zip(projects, lambda pid: store.project_dir(pid) / "clips")
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}_upload_kit.zip"'})
+
+
+@app.get("/api/projects/{pid}/kit.zip")
+def kit_zip(pid: str):
+    p = _get(pid)
+    return _kit_response([p], _safe(p["title"]))
+
+
+@app.get("/api/batch/{bid}/kit.zip")
+def batch_kit_zip(bid: str):
+    return _kit_response(_batch(bid), "clipdistrict_batch")
 
 
 @app.get("/api/clips")

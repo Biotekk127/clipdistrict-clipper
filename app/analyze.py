@@ -212,6 +212,38 @@ def speech_units(segs: list[dict], db: np.ndarray, lo: float, hi: float) -> list
 STARTS_MID_THOUGHT = re.compile(r"^\s*(and|but|so|because|cause|or|then|which|that)\b", re.I)
 
 
+def _prepare(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None, focus: str,
+             tune: dict[str, float] | None) -> dict:
+    """What every picker needs: the per-second score, the talking stretches, and running sums."""
+    n = sig["db"].size
+    has_t = bool(transcript and transcript.get("segments"))
+    w = weights(has_t, sig.get("heat") is not None, focus, tune)
+    score = sum(w[k] * sig[k] for k in w).astype(np.float32)
+    segs = transcript["segments"] if has_t else []
+    units = speech_units(segs, sig["db"], lo, hi)
+    if focus == "action" and segs:  # game moments can happen with nobody talking: add loud stretches too
+        sound = [u for u in speech_units([], sig["db"], lo, hi)
+                 if not any(u[0] < s["end"] and u[1] > s["start"] for s in segs)]
+        units = sorted(units + sound)
+    talk = np.zeros(n, dtype=np.float32)  # 1 where someone is talking / something audible happens
+    for a, b, _ in units:
+        talk[max(0, int(a - lo)): max(0, min(n, int(math.ceil(b - lo))))] = 1
+    # Seconds that gentle jump cuts (render.GENTLE) will take out, so long clips are measured as watched.
+    cut = np.zeros(n, dtype=np.float32)
+    prev = None
+    for sg in segs:
+        for wd in sg.get("words") or []:
+            if prev is not None and wd["start"] - prev > 2.0:
+                i = int(prev - lo)
+                if 0 <= i < n:
+                    cut[i] += (wd["start"] - prev) - 0.6
+            prev = max(prev or wd["end"], wd["end"])
+    return {"n": n, "has_t": has_t, "w": w, "score": score, "segs": segs, "units": units, "talk": talk,
+            "rsum": np.concatenate([[0.0], np.cumsum(cut)]),
+            "csum": np.concatenate([[0.0], np.cumsum(score)]), "tsum": np.concatenate([[0.0], np.cumsum(talk)]),
+            "streamer": focus != "action" and has_t}
+
+
 def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None,
                count: int, mn: float, mx: float, focus: str = "streamer",
                tune: dict[str, float] | None = None) -> list[dict]:
@@ -222,32 +254,23 @@ def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dic
     how strong the moment is, a clean pause before and after, something happening in the first seconds
     (the hook), the big moment landing in the second half (the payoff), little dead air, and a length
     around 25-45 seconds that people watch to the end."""
-    n = sig["db"].size
-    has_t = bool(transcript and transcript.get("segments"))
-    w = weights(has_t, sig.get("heat") is not None, focus, tune)
-    score = sum(w[k] * sig[k] for k in w).astype(np.float32)
-    segs = transcript["segments"] if has_t else []
-    streamer = focus != "action" and has_t
-    units = speech_units(segs, sig["db"], lo, hi)
-    if focus == "action" and segs:  # game moments can happen with nobody talking: add loud stretches too
-        sound = [u for u in speech_units([], sig["db"], lo, hi)
-                 if not any(u[0] < s["end"] and u[1] > s["start"] for s in segs)]
-        units = sorted(units + sound)
+    P = _prepare(sig, lo, hi, transcript, focus, tune)
+    n, w, score, segs, units, csum, tsum = P["n"], P["w"], P["score"], P["segs"], P["units"], P["csum"], P["tsum"]
+    has_t, streamer = P["has_t"], P["streamer"]
     if not units:
         return []
-    talk = np.zeros(n, dtype=np.float32)  # 1 where someone is talking / something audible happens
-    for a, b, _ in units:
-        talk[max(0, int(a - lo)): max(0, min(n, int(math.ceil(b - lo))))] = 1
-    csum = np.concatenate([[0.0], np.cumsum(score)])
-    tsum = np.concatenate([[0.0], np.cumsum(talk)])
     pref = min(mx, max(mn, 32.0))
 
     cands = []
     for i, (a, _, text_a) in enumerate(units):
+        if a < lo:  # a line that started before the skipped intro: starting there would cut it in half
+            continue
         gap_before = a - units[i - 1][1] if i > 0 else 3.0
         start = max(lo, a - min(0.25, max(0.0, gap_before / 2)))
         for j in range(i, len(units)):
             b = units[j][1]
+            if b > hi:
+                break
             gap_after = units[j + 1][0] - b if j + 1 < len(units) else 3.0
             end = min(hi, b + min(0.5, max(0.1, gap_after / 2)))
             dur = end - start
@@ -288,6 +311,236 @@ def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dic
         if len(chosen) >= count:
             break
 
+    return sorted(_describe(chosen, sig, lo, transcript, P), key=lambda c: -c["score"])
+
+
+SHORTS_MAX = 180.0                                       # YouTube Shorts can be up to 3 minutes
+MARATHON_MAX = {"youtube": SHORTS_MAX, "tiktok": 240.0}  # TikTok: up to 4 minutes
+MARATHON_MIN = 60.0
+PART_LEN = {"short": (45.0, 75.0), "normal": (60.0, 90.0), "long": (90.0, 150.0)}
+
+
+class _Sustain:
+    """Scores long stretches on how well they hold attention all the way through: a high average, big moments
+    spread across the whole stretch, no long dead patches, and something happening in the first seconds."""
+
+    def __init__(self, P: dict, lo: float, trims_pauses: bool = False):
+        self.P, self.lo = P, lo
+        self.quiet_cost = 0.35 if trims_pauses else 1.0  # jump cuts take most silent stretches out anyway
+        score, n = P["score"], P["n"]
+        self.thr = float(np.percentile(score, 88)) if n else 1.0
+        hot = (score >= self.thr).astype(np.float32)
+        self.hsum = np.concatenate([[0.0], np.cumsum(hot)])
+        # Big moments: strongest seconds, at least 15 s apart.
+        peaks: list[int] = []
+        for i in np.argsort(-score, kind="stable"):
+            if score[i] < self.thr:
+                break
+            if all(abs(int(i) - q) >= 15 for q in peaks):
+                peaks.append(int(i))
+        mark = np.zeros(n, dtype=np.float32)
+        mark[peaks] = 1
+        self.psum = np.concatenate([[0.0], np.cumsum(mark)])
+        # Length of the quiet run (nobody talking) ending at each second.
+        run = np.zeros(n, dtype=np.float32)
+        quiet = P["talk"] < 0.5
+        for i in range(n):
+            run[i] = (run[i - 1] + 1 if i else 1) if quiet[i] else 0
+        self.run = run
+
+    def value(self, start: float, end: float, pref: float) -> tuple[float, dict]:
+        P, lo = self.P, self.lo
+        n = P["n"]
+        i0 = max(0, int(start - lo))
+        i1 = min(n, max(i0 + 1, int(end - lo)))
+        L = i1 - i0
+        mean = float((P["csum"][i1] - P["csum"][i0]) / L)
+        dead = 1 - float((P["tsum"][i1] - P["tsum"][i0]) / L)
+        longest_quiet = float(min(self.run[i0:i1].max(initial=0), L))
+        blocks = max(1, L // 20)                                   # how many 20 s blocks have a big moment
+        covered = sum(1 for b in range(blocks)
+                      if self.hsum[i0 + (b + 1) * L // blocks] - self.hsum[i0 + b * L // blocks] > 0) / blocks
+        peaks = float(self.psum[i1] - self.psum[i0])
+        first = P["score"][i0:min(i1, i0 + 8)]
+        hook = float(first.max()) / max(self.thr, 1e-6) if first.size else 0.0
+        val = 0.55 * mean + 0.16 * covered + 0.05 * min(1.0, peaks / max(1.0, L / 40))
+        val += 0.06 if hook >= 0.9 else -0.06 * (0.9 - hook)          # jump straight into the action
+        val -= 0.30 * self.quiet_cost * max(0.0, dead - 0.25)
+        val -= 0.12 * self.quiet_cost * min(1.0, max(0.0, longest_quiet - 10) / 10)  # 15 s+ of nothing loses viewers
+        val -= 0.03 * min(1.0, ((end - start - pref) / 60.0) ** 2)
+        return val, {"covered": covered, "peaks": peaks, "hook": hook, "dead": dead}
+
+
+def _windows(P: dict, lo: float, hi: float, mn: float, mx: float):
+    """Every (start, end) running from where someone starts talking to where an exchange finishes."""
+    units = P["units"]
+    for i, (a, _, text_a) in enumerate(units):
+        if a < lo:  # a line that started before the skipped intro: starting there would cut it in half
+            continue
+        gap_before = a - units[i - 1][1] if i > 0 else 3.0
+        start = max(lo, a - min(0.25, max(0.0, gap_before / 2)))
+        for j in range(i, len(units)):
+            b = units[j][1]
+            if b > hi:
+                break
+            gap_after = units[j + 1][0] - b if j + 1 < len(units) else 3.0
+            end = min(hi, b + min(0.5, max(0.1, gap_after / 2)))
+            if end - start > mx:
+                break
+            if end - start >= mn:
+                yield i, j, start, end, gap_before, gap_after, text_a, units[j][2]
+
+
+def _watched(P: dict, lo: float, start: float, end: float) -> float:
+    """How long a stretch lasts after gentle jump cuts."""
+    i0, i1 = max(0, int(start - lo)), min(P["n"], max(0, int(end - lo)))
+    return (end - start) - float(P["rsum"][i1] - P["rsum"][i0]) if i1 > i0 else end - start
+
+
+def _payoff_ok(P: dict, lo: float, start: float, end: float) -> float:
+    """+ when the biggest moment lands with its aftermath still in the clip, - when it ends right on it."""
+    i0, i1 = int(start - lo), max(int(start - lo) + 1, int(end - lo))
+    pos = (int(np.argmax(P["score"][i0:i1])) + 0.5) / (i1 - i0)
+    return 0.03 if pos <= 0.85 else -0.05
+
+
+def pick_marathon(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None, count: int,
+                  max_len: float = SHORTS_MAX, focus: str = "streamer",
+                  tune: dict[str, float] | None = None, trims_pauses: bool = True) -> list[dict]:
+    """Long clips (1 minute up to max_len) that keep people watching: several big moments spread through, no
+    dead patches, starting right where the action starts, never cut mid-sentence."""
+    P = _prepare(sig, lo, hi, transcript, focus, tune)
+    if not P["units"] or hi - lo < MARATHON_MIN:
+        return []
+    mx = min(max_len, hi - lo)
+    mn = min(MARATHON_MIN, mx)
+    pref = min(mx, max(mn, 0.66 * mx))
+    S = _Sustain(P, lo, trims_pauses)
+    cands = _marathon_cands(P, S, lo, hi, mn, mx, pref, trims_pauses, need=mn)
+    if not cands:  # a short video with long pauses: the longest clip it holds, even if under a minute once trimmed
+        cands = _marathon_cands(P, S, lo, hi, mn, mx, pref, trims_pauses, need=min(mn, 30.0))
+    chosen: list[dict] = []
+    for c in sorted(cands, key=lambda c: -c["score"]):
+        if all(c["end"] + 10 <= o["start"] or c["start"] >= o["end"] + 10 for o in chosen):
+            chosen.append(c)
+        if len(chosen) >= count:
+            break
+    for c in chosen:
+        info = c.pop("info")
+        c["kind"] = "marathon"
+        extra = [f"{int(info['peaks'])} big moments spread through it" if info["peaks"] >= 2 else
+                 "Holds attention the whole way"]
+        if info["hook"] >= 0.9:
+            extra.append("Starts right in the action")
+        c["extra_reasons"] = extra
+    return sorted(_describe(chosen, sig, lo, transcript, P, scale=0.8), key=lambda c: -c["score"])
+
+
+def _marathon_cands(P: dict, S: "_Sustain", lo: float, hi: float, mn: float, mx: float, pref: float,
+                    trims_pauses: bool, need: float) -> list[dict]:
+    cands = []
+    for i, j, start, end, gb, ga, text_a, text_b in _windows(P, lo, hi, mn, mx):
+        watched = _watched(P, lo, start, end) if trims_pauses else end - start
+        if watched < need:
+            continue  # under a minute once the dead air is cut
+        val, info = S.value(start, end, pref)
+        val += 0.08 * min(1.0, (watched - mn) / max(1.0, pref - mn))  # the point is watch time: longer wins ties
+        val += 0.03 * min(1.0, gb / 1.2) + 0.03 * min(1.0, ga / 1.2) + _payoff_ok(P, lo, start, end)
+        if text_b.strip().endswith("?"):
+            val -= 0.05
+        if STARTS_MID_THOUGHT.match(text_a or ""):
+            val -= 0.04
+        cands.append({"start": round(start, 2), "end": round(end, 2), "score": val, "info": info,
+                      "peak": lo + int(start - lo) + int(np.argmax(P["score"][int(start - lo):max(int(start - lo) + 1, int(end - lo))]))})
+    return cands
+
+
+def pick_series(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None, parts: int = 0,
+                part_len: str = "normal", focus: str = "streamer",
+                tune: dict[str, float] | None = None, trims_pauses: bool = True) -> list[dict]:
+    """A Part 1, Part 2 … Final series: the best continuous stretch of the video, cut into back-to-back parts.
+    Each cut sits in a pause just before a big moment (a cliffhanger), so people want the next part.
+    parts=0 picks 3-5 parts, whichever makes the strongest series."""
+    P = _prepare(sig, lo, hi, transcript, focus, tune)
+    if not P["units"]:
+        return []
+    plo, phi = PART_LEN.get(part_len, PART_LEN["normal"])
+    S = _Sustain(P, lo, trims_pauses)
+    options = [parts] if parts else [3, 4, 5]
+    best = None
+    for N in options:
+        mn, mx = N * plo, N * phi
+        if hi - lo < N * plo:
+            continue
+        pref = N * (plo + phi) / 2
+        for i, j, start, end, gb, ga, text_a, text_b in _windows(P, lo, hi, mn, mx):
+            val, info = S.value(start, end, pref)
+            val += _payoff_ok(P, lo, start, end) + 0.03 * min(1.0, ga / 1.2)
+            if STARTS_MID_THOUGHT.match(text_a or ""):
+                val -= 0.04
+            val += 0.01 * N if parts == 0 else 0.0  # auto: a longer series wins a near tie
+            if best is None or val > best[0]:
+                best = (val, N, start, end, info)
+    if best is None:  # video too short for even 3 short parts: as many parts as fit
+        N = max(2, int((hi - lo) // plo))
+        if (hi - lo) < 2 * min(plo, 30):
+            return []
+        best = (0.0, N, lo, hi, {})
+    _, N, start, end, _ = best
+    cuts = _series_cuts(P, S, lo, start, end, N, plo, phi)
+    out = []
+    for k, (a, b) in enumerate(cuts, 1):
+        i0, i1 = int(a - lo), max(int(a - lo) + 1, int(b - lo))
+        val, _ = S.value(a, b, (plo + phi) / 2)
+        out.append({"start": round(a, 2), "end": round(b, 2), "score": val, "part": k, "parts": len(cuts),
+                    "kind": "series", "peak": lo + i0 + int(np.argmax(P["score"][i0:i1])),
+                    "extra_reasons": ["Final part: the payoff" if k == len(cuts) else
+                                      "Ends just before a big moment (cliffhanger)"]})
+    return _describe(out, sig, lo, transcript, P, scale=0.8)
+
+
+def _series_cuts(P: dict, S: _Sustain, lo: float, start: float, end: float, N: int, plo: float,
+                 phi: float) -> list[tuple[float, float]]:
+    """Where each part ends. Cuts go in pauses between talking (never mid-sentence), preferring the pause
+    right before a big moment, near an even split."""
+    units = [u for u in P["units"] if u[0] >= start - 0.3 and u[1] <= end + 0.6]
+    score = P["score"]
+    cuts, a = [], start
+    for k in range(1, N):
+        left = N - k                                    # parts still to come after this one
+        target = a + (end - a) / (left + 1)
+        best = None
+        for idx in range(len(units) - 1):
+            b, nxt = units[idx][1], units[idx + 1][0]
+            if not (plo <= b - a <= phi and left * plo <= end - nxt <= left * phi):
+                continue
+            pause = min(1.0, (nxt - b) / 1.0)
+            j0 = int(nxt - lo)
+            ahead = score[j0:j0 + 8]
+            cliff = float(ahead.max()) / max(S.thr, 1e-6) if ahead.size else 0.0
+            val = 0.5 * min(1.2, cliff) + 0.3 * pause - 0.4 * abs(b - target) / max(1.0, phi - plo)
+            if best is None or val > best[0]:
+                best = (val, b, nxt)
+        if best is None:  # no pause fits the limits: nearest pause to an even split
+            near = min(range(len(units) - 1), key=lambda t: abs(units[t][1] - target)) if len(units) > 1 else None
+            if near is None:
+                b = nxt = target
+            else:
+                b, nxt = units[near][1], units[near + 1][0]
+            best = (0.0, b, nxt)
+        _, b, nxt = best
+        gap = max(0.0, nxt - b)
+        cut_end = b + min(0.4, gap / 2)
+        cuts.append((a, cut_end))
+        a = max(cut_end, nxt - min(0.25, gap / 2))
+    cuts.append((a, end))
+    return [(round(x, 2), round(y, 2)) for x, y in cuts]
+
+
+def _describe(chosen: list[dict], sig: dict, lo: float, transcript: dict | None, P: dict,
+              scale: float = 0.85) -> list[dict]:
+    """Adds what the page shows for each clip: reasons, the best quote, a 1-99 score, zooms and features."""
+    w, score, segs, has_t = P["w"], P["score"], P["segs"], P["has_t"]
     means = {k: float(sig[k].mean()) if sig.get(k) is not None else 0.0 for k in w}
     for c in chosen:
         i0, i1 = int(c["start"] - lo), max(int(c["start"] - lo) + 1, int(c["end"] - lo))
@@ -307,17 +560,19 @@ def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dic
         if hits and REASONS["hype"] in reasons:
             uniq = list(dict.fromkeys(h.strip() for h in hits))[:3]
             reasons[reasons.index(REASONS["hype"])] = "Reaction words: " + ", ".join(f'"{u}"' for u in uniq)
+        reasons = c.pop("extra_reasons", []) + reasons
         if has_t and len(words_in) >= 2:
             reasons.append("Whole conversation, not cut off" if len(words_in) >= 3 else "Complete exchange")
         c["reasons"] = reasons[:4] or ["Strongest moment found in this part of the video"]
         c["quote"] = best_quote(words_in, lo, sig)
-        c["score"] = round(max(1.0, min(99.0, 100 * c["score"] / 0.85)), 0)
+        c["score"] = round(max(1.0, min(99.0, 100 * c["score"] / scale)), 0)
         c["duration"] = round(c["end"] - c["start"], 2)
-        c["zooms"] = zoom_moments(sig, lo, c["start"], c["end"], transcript)
+        dur = c["end"] - c["start"]
+        c["zooms"] = zoom_moments(sig, lo, c["start"], c["end"], transcript, most=max(3, int(dur // 25)))
         c["features"] = clip_features(sig, lo, c["start"], c["end"])
         c.pop("base", None)
         c.pop("dead", None)
-    return sorted(chosen, key=lambda c: -c["score"])
+    return chosen
 
 
 def clip_features(sig: dict, lo: float, start: float, end: float) -> dict[str, float]:
@@ -367,8 +622,10 @@ def best_quote(segs: list[dict], lo: float, sig: dict) -> str | None:
         return None
 
     def rank(s: dict) -> tuple:
-        i0, i1 = int(s["start"] - lo), max(int(s["start"] - lo) + 1, int(s["end"] - lo))
-        loud = float(sig["db"][i0:i1].max()) if i1 <= sig["db"].size and i0 < i1 else -100
+        n = sig["db"].size
+        i0 = min(max(0, int(s["start"] - lo)), n)   # a line can start just before the analysed range
+        i1 = min(max(i0 + 1, int(s["end"] - lo)), n)
+        loud = float(sig["db"][i0:i1].max()) if i0 < i1 else -100
         return (len(hype_hits(s["text"])), loud)
 
     text = max(segs, key=rank)["text"].strip()

@@ -28,8 +28,10 @@ function settings() {
     focus: v("#o-focus"), skip_intro: +v("#o-skip") || 0, headline: v("#o-headline"),
     headline_text: v("#o-headline-text") || null, zoom: v("#o-zoom") === "1", cut_pauses: v("#o-cut") === "1",
     range_start: v("#o-from") || null, range_end: v("#o-to") || null, fast: $("#o-fast").checked,
+    platform: segValue("#o-platform"), mode: segValue("#o-mode"), parts: +v("#o-parts") || 0, part_len: v("#o-partlen"),
   };
 }
+const segValue = (id) => ($(`${id} button.on`) || $(`${id} button`)).dataset.v;
 function showError(msg) { const e = $("#form-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
 
 /* ---------- home ---------- */
@@ -56,6 +58,31 @@ document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () 
   showError("");
 }));
 
+/* Made for (YouTube / TikTok) and clip type (moments / marathon / series). */
+const MODE_HINT = {
+  moments: () => "Short clips of the best moments, ranked best first.",
+  marathon: (pf) => `Longer clips (1–${pf === "tiktok" ? 4 : 3} min) that keep going through a whole funny stretch. ` +
+    "They start right where the action starts, open with a 3-second preview of the best bit, and trim long pauses." +
+    (pf === "youtube" ? " Capped at 3 minutes, YouTube's Shorts limit." : ""),
+  series: (pf) => "One stretch of the stream cut into Part 1, Part 2 … Final Part. Each part ends just before something big " +
+    `happens, and says where to find the next one ("${pf === "tiktok" ? "Part 2 on my page 👉" : "Part 2 in the next Short 👉"}").`,
+};
+function updateMode() {
+  const pf = segValue("#o-platform"), mode = segValue("#o-mode");
+  $("#series-opts").classList.toggle("hidden", mode !== "series");
+  $("#marathon-len").textContent = pf === "tiktok" ? "1–4 min" : "1–3 min";
+  $("#mode-hint").textContent = MODE_HINT[mode](pf);
+  const max = $("#o-max");
+  max.max = pf === "youtube" ? 180 : 300;
+  if (+max.value > +max.max) max.value = max.max;
+  $("#o-clips").disabled = mode === "series";
+  updateLinks();
+}
+["#o-platform", "#o-mode"].forEach((id) => $(id).querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  updateMode();
+})));
+
 /* Up to 5 links at once. */
 const MAX_LINKS = 5;
 let fastTouched = false;
@@ -67,8 +94,11 @@ function updateLinks() {
   $("#go").textContent = filled > 1 ? `Get clips from ${filled} links` : "Get clips";
   const hint = $("#batch-hint");
   hint.classList.toggle("hidden", n < 2);
-  const per = +$("#o-clips").value || 3;
-  hint.textContent = `Each link gets its ${per} best clips (change it in Options → How many clips). ` +
+  const mode = segValue("#o-mode"), per = +$("#o-clips").value || (mode === "moments" ? 3 : 1);
+  const what = mode === "series" ? "is cut into its own Part 1, 2, 3… series"
+    : mode === "marathon" ? `gets ${per === 1 ? "its best marathon clip" : `its ${per} best marathon clips`}`
+    : `gets its ${per} best clips`;
+  hint.textContent = `Each link ${what}${mode === "series" ? "" : " (change it in Options → How many clips)"}. ` +
     `Two videos are worked on at a time${$("#o-fast").checked ? ", and Fast mode downloads only what the clips need" : ""}.`;
 }
 function addLink(value = "") {
@@ -102,7 +132,7 @@ $("#url").addEventListener("input", updateLinks);
 $("#url").addEventListener("paste", pasteMany);
 $("#o-clips").addEventListener("change", updateLinks);
 $("#add-link").addEventListener("click", () => addLink()?.focus());
-updateLinks();
+updateMode();
 
 $("#link-form").addEventListener("submit", async (e) => {
   e.preventDefault(); showError("");
@@ -238,9 +268,16 @@ function drawProject(p) {
   }
   $("#p-zip").textContent = "Download all";
   const clips = p.clips || [], made = clips.filter((c) => c.file).length;
+  const mode = p.settings.mode || "moments";
+  const noun = mode === "series" ? "parts" : mode === "marathon" ? "marathon clips" : "clips";
+  const order = mode === "series" ? "in story order" : "ranked best first";
   $("#p-summary").textContent = clips.length
-    ? (made < clips.length ? `Found ${clips.length} moments, ranked best first. Made ${made} of ${clips.length} clips so far.`
-                           : `${clips.length} clips, ranked best first.`) : "";
+    ? (made < clips.length ? `Found ${clips.length} ${mode === "moments" ? "moments" : noun}, ${order}. Made ${made} of ${clips.length} so far.`
+                           : `${clips.length} ${noun}, ${order}.`) : "";
+  $("#p-kit").classList.toggle("hidden", !made);
+  $("#p-kit").href = `/api/projects/${p.id}/kit.zip`;
+  $("#p-kitbox").classList.toggle("hidden", !made);
+  if (made && ($("#p-kitbox").dataset.pid !== p.id || $("#p-kitbox").dataset.made !== String(made))) loadKit(p, made);
   renderClips(p);
   return p;
 }
@@ -267,7 +304,7 @@ function renderClips(p) {
       $(".dl", el).href = `/api/projects/${p.id}/clips/${c.file}?download=1`;
     } else el.classList.add("is-pending");
     if (vertical) v.classList.add("vertical"); else el.classList.add("landscape");
-    setupPost(el, c.posts);
+    setupPost(el, c.posts, p.settings.platform);
     setupEdit(el, p, c);
     $(".add-top", el).addEventListener("click", (ev) => {
       addToTray({ kind: "clip", project: p.id, n: c.n, label: defaultLabel(c), src: p.title,
@@ -286,7 +323,7 @@ function renderClips(p) {
         $(".rate-msg", el).textContent = r.active ? `Learning from your ${r.ratings} ratings` : `Thanks! Learning starts after ${3 - r.ratings} more`;
       } catch (err) { alert(err.message); }
     }));
-    $(".rank", el).textContent = `#${idx + 1} · ${Math.round(c.duration)}s`;
+    $(".rank", el).textContent = clipLabel(c, idx);
     $(".score", el).textContent = `Score ${c.score}`;
     $(".quote", el).textContent = c.quote ? `“${c.quote}”` : "";
     $(".reasons", el).innerHTML = (c.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
@@ -316,6 +353,13 @@ function renderClips(p) {
   });
 }
 
+// "#1 · 34s", "Part 2 · 1:12" or "Final Part · 1:05"; marathon clips show m:ss.
+function clipLabel(c, idx) {
+  const len = c.duration >= 60 ? fmt(c.duration) : `${Math.round(c.duration)}s`;
+  if (c.part) return `${c.part === c.parts ? "🏁 Final Part" : `Part ${c.part}`} · ${len}`;
+  return `#${idx + 1} · ${len}`;
+}
+
 function setupEdit(el, p, c) {
   const box = $(".edit", el), st = c.style || {};
   $(".edit-toggle", el).addEventListener("click", () => box.classList.toggle("hidden"));
@@ -324,7 +368,8 @@ function setupEdit(el, p, c) {
   $(".e-cstyle", el).value = st.caption_style || p.settings.caption_style || "highlight";
   $(".e-captions", el).checked = st.captions ?? true;
   $(".e-zoom", el).checked = st.zoom ?? true;
-  $(".e-cut", el).checked = st.cut_pauses ?? false;
+  $(".e-cut", el).checked = !!(st.cut_pauses ?? false);
+  $(".e-cold", el).checked = !!st.cold_open;
   const words = c.caption_text || "";
   $(".e-words", el).value = words;
   if (!words) $(".e-words", el).placeholder = "No speech was recognised in this clip.";
@@ -337,7 +382,9 @@ function setupEdit(el, p, c) {
     ev.target.disabled = true;
     const body = { style: { headline: $(".e-headline", el).value, headline_style: $(".e-hstyle", el).value,
       caption_style: $(".e-cstyle", el).value, captions: $(".e-captions", el).checked,
-      zoom: $(".e-zoom", el).checked, cut_pauses: $(".e-cut", el).checked } };
+      zoom: $(".e-zoom", el).checked, cold_open: $(".e-cold", el).checked,
+      // Long clips use gentle pause cuts; keep them gentle unless you switch cuts off.
+      cut_pauses: $(".e-cut", el).checked ? (st.cut_pauses === "gentle" ? "gentle" : true) : false } };
     const nw = $(".e-words", el).value.trim();
     if (words && nw && nw !== words) body.caption_text = nw;
     try { await api(`/api/projects/${p.id}/clips/${c.n}/adjust`, { method: "POST", body: JSON.stringify(body) }); poll(); }
@@ -462,10 +509,11 @@ $("#t-make").addEventListener("click", async (ev) => {
   finally { ev.target.disabled = tray().length < 2; }
 });
 
-function setupPost(el, posts) {
+function setupPost(el, posts, platform) {
   const box = $(".post", el);
   if (!posts) { box.classList.add("hidden"); return; }
-  const text = $(".post-text", el), state = { p: "youtube", i: 0 };
+  const text = $(".post-text", el), state = { p: platform === "tiktok" ? "tiktok" : "youtube", i: 0 };
+  box.querySelectorAll("[data-p]").forEach((x) => x.classList.toggle("active", x.dataset.p === state.p));
   $(".cat", el).textContent = `${posts.emoji || ""} ${posts.category || ""}`;
   const show = () => { const list = posts[state.p] || []; text.value = list[state.i % Math.max(1, list.length)] || "";
     $(".post-next", el).disabled = list.length < 2; };
@@ -504,6 +552,44 @@ $("#p-delete").addEventListener("click", async () => {
   try { await api(`/api/projects/${current.id}`, { method: "DELETE" }); location.hash = ""; } catch (e) { alert(e.message); }
 });
 
+/* ---------- upload kit ---------- */
+async function loadKit(p, made) {
+  const box = $("#p-kitbox");
+  const fresh = box.dataset.pid !== p.id;
+  box.dataset.pid = p.id; box.dataset.made = String(made);
+  if (fresh) { box.open = false; $("#k-msg").textContent = ""; }
+  // Don't overwrite what you're typing, or text you've changed but not saved.
+  if (!fresh && (box.contains(document.activeElement) || box.dataset.dirty)) return;
+  let k;
+  try { k = await api(`/api/projects/${p.id}/kit`); } catch { return; }
+  $("#k-title").value = k.title || ""; $("#k-desc").value = k.description || ""; $("#k-cap").value = k.caption || "";
+  delete box.dataset.dirty;
+  $("#k-reset").classList.toggle("hidden", !k.custom);
+  $("#k-dl").href = `/api/projects/${p.id}/kit.zip`;
+  $("#k-preview").innerHTML = (k.clips || []).map((c) =>
+    `<div class="kp"><b>${esc(c.file)}</b> · ${esc(c.when || "")}<br>${esc(c.title)}</div>`).join("");
+}
+["#k-title", "#k-desc", "#k-cap"].forEach((id) => $(id).addEventListener("input", () => {
+  $("#p-kitbox").dataset.dirty = "1"; $("#k-msg").textContent = "Not saved yet";
+}));
+$("#k-save").addEventListener("click", async (ev) => {
+  ev.target.disabled = true;
+  try {
+    await api(`/api/projects/${current.id}/kit`, { method: "PUT", body: JSON.stringify(
+      { title: $("#k-title").value, description: $("#k-desc").value, caption: $("#k-cap").value }) });
+    delete $("#p-kitbox").dataset.dirty; $("#k-msg").textContent = "Saved. Every clip in the kit uses it.";
+    $("#p-kitbox").dataset.made = ""; await loadKit(current, current.clips.filter((c) => c.file).length);
+  } catch (e) { $("#k-msg").textContent = e.message; }
+  finally { ev.target.disabled = false; }
+});
+$("#k-reset").addEventListener("click", async () => {
+  try {
+    await api(`/api/projects/${current.id}/kit`, { method: "DELETE" });
+    delete $("#p-kitbox").dataset.dirty; $("#k-msg").textContent = "Back to the automatic text.";
+    $("#p-kitbox").dataset.made = ""; await loadKit(current, current.clips.filter((c) => c.file).length);
+  } catch (e) { $("#k-msg").textContent = e.message; }
+});
+
 /* ---------- batch (several links) ---------- */
 async function loadBatch(bid) {
   let b;
@@ -520,7 +606,11 @@ function drawBatch(bid, b) {
   const planned = ps.reduce((t, p) => t + Math.max((p.clips || []).length, p.settings.clips || 3), 0);
   const running = ps.some((p) => RUNNING.includes(p.status));
   $("#b-title").textContent = `${n} links`;
-  $("#b-sub").textContent = `${ps[0].settings.fast ? "⚡ Fast mode · " : ""}${ps[0].settings.clips} clips per link`;
+  const st0 = ps[0].settings, MODE = { moments: "", marathon: "🏃 Marathon · ", series: "🎬 Part series · " };
+  $("#b-sub").textContent = `${st0.platform === "tiktok" ? "TikTok · " : "YouTube Shorts · "}${MODE[st0.mode || "moments"]}` +
+    `${st0.fast ? "⚡ Fast mode · " : ""}` + (st0.mode === "series" ? "one series per link" : `${st0.clips} clips per link`);
+  $("#b-kit").href = `/api/batch/${bid}/kit.zip`;
+  $("#b-kit").classList.toggle("hidden", !ready);
   $("#b-msg").textContent = running ? `Working: ${done} of ${n} videos done · ${ready} clips ready`
     : `${ready} clips ready from ${done} of ${n} videos` + (failed ? ` · ${failed} failed (open it to see why)` : "");
   const pct = running ? Math.min(0.99, ps.reduce((t, p) => t + (p.status === "done" || p.status === "failed" ? 1 : p.progress * 0.9), 0) / n) : 1;
@@ -561,7 +651,7 @@ function drawBatch(bid, b) {
       fresh.innerHTML = (c.file
         ? `<video controls preload="none" playsinline src="${src}?v=${c.version}" poster="${src.replace(".mp4", ".jpg")}?v=${c.version}"></video>`
         : `<div class="wait"><div><div class="spinner"></div>Making this clip…</div></div>`) +
-        `<div class="tb"><div class="row between small"><b>#${idx + 1} · ${Math.round(c.duration)}s</b><span class="dim">Score ${c.score}</span></div>
+        `<div class="tb"><div class="row between small"><b>${esc(clipLabel(c, idx))}</b><span class="dim">Score ${c.score}</span></div>
          ${c.quote ? `<div class="q">“${esc(c.quote)}”</div>` : ""}
          ${c.file ? `<a class="btn small primary" href="${src}?download=1">Download</a>` : ""}</div>`;
       if (tile) tile.replaceWith(fresh); else box.appendChild(fresh);

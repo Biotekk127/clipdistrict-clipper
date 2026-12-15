@@ -21,6 +21,9 @@ _q: queue.Queue = queue.Queue()
 WORKERS = 2          # videos worked on at the same time
 FAST_PARALLEL = 3    # clips of one video downloaded/made at the same time in fast mode
 PAD = 4.0            # fast mode: extra seconds downloaded around each clip, so it can be nudged later
+SHORTS_MAX = analyze.SHORTS_MAX
+COLD_OPEN = (1.0, 1.8)  # marathon hook: seconds before and after the biggest moment, shown first
+PART_EMOJI = ["🎬", "👀", "🔥", "😳", "🤯", "💀"]
 _speech_lock = threading.Lock()  # one speech model, used by one job at a time
 
 # Replaced in tests; the real one lives in app.transcribe.
@@ -194,13 +197,24 @@ def process(pid: str) -> None:
     sig = analyze.build_signals(db, lo, transcript, scenes, heat or None)
     if info.get("heatmap"):
         notes.append("Used YouTube's \"most replayed\" data for this video.")
-    count = auto_count(duration) if int(s["clips"]) <= 0 else int(s["clips"])
     from app import learn
     tuned = learn.tune()
     if tuned:
         notes.append(f"Clip picking used what it learned from your {learn.summary()['ratings']} ratings.")
-    picks = analyze.pick_clips(sig, lo, hi, transcript, count, float(s["min_len"]), float(s["max_len"]),
-                               s.get("focus", "streamer"), tuned)
+    mode, platform, focus = s.get("mode", "moments"), s.get("platform", "youtube"), s.get("focus", "streamer")
+    if mode == "marathon":
+        count = auto_marathon(duration) if int(s["clips"]) <= 0 else int(s["clips"])
+        cap = analyze.MARATHON_MAX.get(platform, SHORTS_MAX)
+        if platform == "youtube":
+            cap -= COLD_OPEN[0] + COLD_OPEN[1] + 1  # room for the cold open, so it stays a Short (3 min max)
+        picks = analyze.pick_marathon(sig, lo, hi, transcript, count, cap, focus, tuned)
+    elif mode == "series":
+        picks = analyze.pick_series(sig, lo, hi, transcript, int(s.get("parts") or 0), s.get("part_len", "normal"),
+                                    focus, tuned)
+    else:
+        count = auto_count(duration) if int(s["clips"]) <= 0 else int(s["clips"])
+        max_len = min(float(s["max_len"]), SHORTS_MAX) if platform == "youtube" else float(s["max_len"])
+        picks = analyze.pick_clips(sig, lo, hi, transcript, count, float(s["min_len"]), max_len, focus, tuned)
     if not picks:
         raise MediaError("Couldn't find any clip-worthy moments. Try a longer video or shorter clip lengths.")
 
@@ -219,7 +233,8 @@ def process(pid: str) -> None:
     for i, c in enumerate(picks, 1):
         clip = {"n": i, **c, "offset": offset, "file": None}
         clip["posts"] = posts.build(clip, text_between(transcript, c["start"], c["end"]), title,
-                                    info.get("uploader"), rank=i, source_url=info.get("webpage_url"))
+                                    info.get("uploader"), rank=i, source_url=info.get("webpage_url"),
+                                    platform=s.get("platform", "youtube"))
         clip["style"] = default_style(s, clip)
         clips.append(clip)
     store.update(pid, clips=clips, notes=notes)
@@ -298,10 +313,19 @@ CAPTION_SOURCES = {
 
 def default_style(s: dict, clip: dict) -> dict:
     heads = (clip.get("posts") or {}).get("headlines") or []
-    return {"captions": bool(s.get("captions", True)), "caption_style": s.get("caption_style", "highlight"),
-            "headline_style": s.get("headline", "pop"),
-            "headline": (s.get("headline_text") or "").strip() or (heads[0] if heads else ""),
-            "zoom": bool(s.get("zoom", True)), "cut_pauses": bool(s.get("cut_pauses", False))}
+    long_form = s.get("mode") in ("marathon", "series")
+    st = {"captions": bool(s.get("captions", True)), "caption_style": s.get("caption_style", "highlight"),
+          "headline_style": s.get("headline", "pop"),
+          "headline": (s.get("headline_text") or "").strip() or (heads[0] if heads else ""),
+          "zoom": bool(s.get("zoom", True)),
+          # long clips keep moving: pauses are cut unless the user turns it off for a clip
+          "cut_pauses": True if s.get("cut_pauses") else ("gentle" if long_form else False),
+          "cold_open": s.get("mode") == "marathon"}
+    k, n = clip.get("part"), clip.get("parts")
+    if k and n:
+        st["part_label"] = "Final Part 🏁" if k == n else f"Part {k} {PART_EMOJI[(k - 1) % len(PART_EMOJI)]}"
+        st["end_card"] = posts.next_part_line(k, n, s.get("platform", "youtube"))
+    return st
 
 
 def clip_words(transcript: dict | None, clip: dict) -> list[dict]:
@@ -320,10 +344,34 @@ def _render_one(d: Path, src: Path, shift: float, meta: dict, s: dict, transcrip
     st = {**default_style(s, clip), **(clip.get("style") or {})}
     words = clip_words(transcript, clip) if st["captions"] else []
     t0 = time.time()
-    final = render(src, clip["start"] - shift, clip["end"] - shift, out, s["format"], s["layout"], words,
-                   meta["width"], meta["height"], meta["has_audio"], st["caption_style"],
-                   src_fps=meta.get("fps") or 30, zooms=clip.get("zooms") if st["zoom"] else None,
-                   cut_pauses=st["cut_pauses"], headline=st["headline"], headline_style=st["headline_style"])
+    common = dict(src_fps=meta.get("fps") or 30, headline=st["headline"], headline_style=st["headline_style"])
+    main_kw = dict(zooms=clip.get("zooms") if st["zoom"] else None, cut_pauses=st["cut_pauses"],
+                   part_label=st.get("part_label"), end_card=st.get("end_card"))
+    peak = clip.get("peak")
+    hook = None
+    if st.get("cold_open") and peak is not None and clip["end"] - clip["start"] >= 40 and peak - clip["start"] >= 5:
+        hook = (max(clip["start"], peak - COLD_OPEN[0]), min(clip["end"], peak + COLD_OPEN[1]))
+    if hook is None:
+        final = render(src, clip["start"] - shift, clip["end"] - shift, out, s["format"], s["layout"], words,
+                       meta["width"], meta["height"], meta["has_audio"], st["caption_style"], **common, **main_kw)
+    else:
+        # Cold open: the biggest moment plays first ("⏪"), then the clip from the start. Both parts are made
+        # with identical settings so they join without re-encoding.
+        hook_out, main_out = out.with_name(out.stem + "_hook.mp4"), out.with_name(out.stem + "_main.mp4")
+        hook_words = clip_words(transcript, {**clip, "start": hook[0], "end": hook[1]}) if st["captions"] else []
+        try:
+            a = render(src, hook[0] - shift, hook[1] - shift, hook_out, s["format"], s["layout"], hook_words,
+                       meta["width"], meta["height"], meta["has_audio"], st["caption_style"], **common,
+                       uniform=True, end_card="⏪ Rewind", label_tail=0.9)
+            b = render(src, clip["start"] - shift, clip["end"] - shift, main_out, s["format"], s["layout"], words,
+                       meta["width"], meta["height"], meta["has_audio"], st["caption_style"], **common,
+                       **main_kw, uniform=True)
+            concat([hook_out, main_out], out)
+            final = round(a + b, 3)
+        finally:
+            hook_out.unlink(missing_ok=True)
+            main_out.unlink(missing_ok=True)
+        clip["cold_open"] = round(hook[1] - hook[0], 2)
     thumbnail(out, min(2.0, final / 2), out.with_suffix(".jpg"))
     clip["file"] = out.name
     clip["final_duration"] = final
@@ -391,7 +439,8 @@ def rerender(pid: str, n: int, start: float | None = None, end: float | None = N
         style_before = clip.get("style") or {}
         clip["posts"] = posts.build(clip, text, (proj.get("info") or {}).get("title") or "",
                                     (proj.get("info") or {}).get("uploader"), rank=clip["n"],
-                                    source_url=(proj.get("info") or {}).get("webpage_url"))
+                                    source_url=(proj.get("info") or {}).get("webpage_url"),
+                                    platform=proj["settings"].get("platform", "youtube"))
         clip["style"] = style_before
     if style:
         clip["style"] = {**default_style(proj["settings"], clip), **(clip.get("style") or {}), **style}
@@ -503,6 +552,11 @@ def compile_top(pid: str) -> None:
     out = {"file": final.name, "duration": round(meta["duration"], 2), "version": int(time.time()),
            "posts": posts.build_top(s.get("title") or "", [i.get("label") or "" for i in items], uploaders)}
     store.update(pid, output=out, status="done", message=f"Your Top {n} is ready", progress=1.0)
+
+
+def auto_marathon(duration: float) -> int:
+    """Long clips: about one per 15 minutes of video, 1 to 5."""
+    return max(1, min(5, round(duration / 900)))
 
 
 def auto_count(duration: float) -> int:

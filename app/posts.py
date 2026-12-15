@@ -91,8 +91,10 @@ def _source_name(title: str) -> str | None:
 
 
 def build(clip: dict, text: str, title: str, uploader: str | None, rank: int,
-          source_url: str | None = None) -> dict:
-    """clip needs: quote, reasons, start, end, peak. text = everything said in the clip."""
+          source_url: str | None = None, platform: str = "youtube") -> dict:
+    """clip needs: quote, reasons, start, end, peak. text = everything said in the clip.
+    Series parts (clip["part"], clip["parts"]) get 'Part 2' in every title and a pointer to the next part;
+    clips over 3 minutes (TikTok mode marathons) drop #shorts, because YouTube would post them as a normal video."""
     name, emoji, cat_tags = detect_category(text, clip.get("reasons") or [])
     quote = (clip.get("quote") or "").strip().strip('"“”')
     peak_late = clip.get("peak") is not None and clip["duration"] > 0 and \
@@ -153,8 +155,51 @@ def build(clip: dict, text: str, title: str, uploader: str | None, rank: int,
         parts.append("Like & subscribe for more clips 🔔")
         desc.append("\n\n".join(parts) + f"\n\n{yt_tags}")
 
-    return {"category": name, "emoji": emoji, "youtube": yt, "description": list(dict.fromkeys(desc)),
-            "tiktok": tt, "instagram": ig, "headlines": headlines(quote, name, emoji, uploader, peak_late)}
+    out = {"category": name, "emoji": emoji, "youtube": yt, "description": list(dict.fromkeys(desc)),
+           "tiktok": tt, "instagram": ig, "headlines": headlines(quote, name, emoji, uploader, peak_late),
+           "platform": platform}
+    return _series_and_length(out, clip, platform)
+
+
+def part_name(k: int, n: int) -> str:
+    return "Final Part" if k == n else f"Part {k}"
+
+
+def next_part_line(k: int, n: int, platform: str) -> str | None:
+    if k >= n:
+        return None
+    nxt = "the Final Part" if k + 1 == n else f"Part {k + 1}"
+    return f"{nxt[0].upper()}{nxt[1:]} on my page 👉" if platform == "tiktok" else f"{nxt[0].upper()}{nxt[1:]} in the next Short 👉"
+
+
+def _series_and_length(out: dict, clip: dict, platform: str) -> dict:
+    k, n = clip.get("part"), clip.get("parts")
+    long_video = (clip.get("duration") or 0) > 180
+    if long_video:  # over 3 minutes: not a Short any more
+        out["youtube"] = [t.replace(" #shorts", "") for t in out["youtube"]]
+        out["description"] = [d.replace("#shorts ", "").replace(" #shorts", "") for d in out["description"]]
+    if clip.get("kind") == "marathon":
+        out["youtube"] = list(dict.fromkeys(out["youtube"] + [
+            _short(f"{out['category']} (full clip) {out['emoji']}", 90) + ("" if long_video else " #shorts")]))
+    if not (k and n):
+        return out
+    label = part_name(k, n)
+    nxt = next_part_line(k, n, platform)
+    tag = "finalpart" if k == n else f"part{k}"
+
+    def titled(t: str) -> str:
+        short = t.endswith(" #shorts")
+        base = t[: -len(" #shorts")] if short else t
+        return _short(f"{base} ({label})", 92) + (" #shorts" if short else "")
+
+    out["youtube"] = [titled(t) for t in out["youtube"]]
+    yt_next = next_part_line(k, n, "youtube")  # the description is always read on YouTube
+    out["description"] = [f"{label} of {n}" + (f". {yt_next}" if yt_next else " 🏁") + "\n\n" + d
+                          for d in out["description"]]
+    out["tiktok"] = [f"{label} {'🏁' if k == n else '🎬'} {t}" + (f" {nxt}" if nxt else "") + f" #{tag} #series"
+                     for t in out["tiktok"]]
+    out["instagram"] = [f"{label} {'🏁' if k == n else '🎬'}\n" + t for t in out["instagram"]]
+    return out
 
 
 def headlines(quote: str, name: str, emoji: str, uploader: str | None, peak_late: bool) -> list[str]:

@@ -34,6 +34,18 @@ the meme-bar headline, and two Top-list compilations with the animated rank pop-
 - **Up to 5 links at once, with Fast mode:** paste several links (or a list of them) and get each one's 3 best
   clips on one page. Fast mode downloads only the sound to find the moments, then just the few seconds of video
   each clip needs, matched to the sound frame-accurately so captions stay in sync. It makes several clips at once.
+- **YouTube Shorts or TikTok mode,** and three clip types:
+  - **Best moments:** short ranked clips (the default).
+  - **🏃 Marathon:** longer 1–3 minute clips (up to 4 on TikTok) for watch time. They're scored on how well the
+    whole stretch holds attention (several big moments spread through it, no dead patches). They start right in
+    the action, open with a 3-second "⏪ Rewind" preview of the best bit, and trim long pauses gently.
+  - **🎬 Part series:** one continuous stretch of the stream cut into Part 1, Part 2 … Final Part. Each cut lands
+    in a pause just before a big moment (a cliffhanger). Every part gets a "Part 2 🎬" label, and a "Part 3 on my
+    page 👉" card at the end.
+  YouTube mode never makes anything longer than 3 minutes, the Shorts limit.
+- **📦 Upload kit:** one title, description and caption per video (written from the video; you can edit it), reused on
+  every clip, with Part numbers for a series. Downloads as a zip: the clips numbered in posting order, a
+  `POST-THIS.html` page with Copy buttons and a posting schedule, and `captions.txt`. Nothing is uploaded for you.
 - **Top 5 / Top 10 maker:** combine clips or uploaded MP4s into one ranked video, with an animated numbered list,
   a "#3" pop-up per moment, and a countdown order.
 - **Learns your taste:** 👍/👎 on clips adjusts the scoring weights for future videos (transparent and local; stored
@@ -94,6 +106,15 @@ Your clips are also saved in the `data/projects` folder next to this file.
 one gets its own box. You go to one page that shows every video's progress and clips, with **Download all clips**.
 Each link gets its 3 best clips (pick a different number under Options → How many clips). Two videos are worked on
 at a time.
+
+**Made for / Clip type** (above the headline box) set the platform and the kind of clips. Every clip type works
+with one link, an upload, several links and Fast mode. With several links, Auto gives 3 clips per link for best
+moments, 1 marathon clip per link, or one Part series per link. Part series options: number of parts (Auto picks 3–5)
+and part length (Short 45–75 s, Normal 60–90 s, Long 90–150 s).
+
+**📦 Upload kit** (on the video page and the several-links page) downloads everything ready to post by hand. Open the
+**Upload kit** panel on a video page to change the title, description or caption first. Every clip uses your text,
+and series parts add "(Part 2)" and where to find the next part.
 
 **⚡ Fast mode** (on by itself when you add a second link; you can tick it for one link too) is much quicker on
 long videos:
@@ -207,4 +228,5 @@ members-only restrictions.
 ## License
 
 Code: MIT (see `LICENSE`). Bundled fonts (Anton, Luckiest Guy, Montserrat) are under the SIL Open Font License; see
-`app/fonts/`.
+`app/fonts/`. The 3D emoji in `app/emoji3d/` are Microsoft's Fluent Emoji (MIT); `tools/fetch_emoji3d.py` shows how
+the set was made. Emoji not in the set fall back to Noto Color Emoji.

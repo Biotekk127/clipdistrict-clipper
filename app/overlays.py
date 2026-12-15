@@ -1,7 +1,8 @@
 """Title, ranking-list and rank-badge graphics (transparent PNGs) in the styles trending on Shorts.
 
 Drawn with Pillow using bundled open-source fonts (SIL OFL): Luckiest Guy, Anton, Montserrat Black.
-Emoji use the system's Noto Color Emoji font when it's installed.
+Emoji are Microsoft's Fluent 3D emoji (MIT, bundled in app/emoji3d, close to modern iPhone emoji) when the
+emoji is in the bundled set, otherwise the system's Noto Color Emoji font.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 FONTS = Path(__file__).parent / "fonts"
+EMOJI3D = Path(__file__).parent / "emoji3d"
 FONT_FILES = {"lucky": "LuckiestGuy-Regular.ttf", "anton": "Anton-Regular.ttf", "mont": "Montserrat-Black.ttf"}
 EMOJI_PATHS = ["/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf",
                "/System/Library/Fonts/Apple Color Emoji.ttc"]
@@ -39,8 +41,22 @@ def emoji_font():
     return None
 
 
+def emoji_key(ch: str) -> str:
+    return "-".join(f"{ord(c):x}" for c in ch if ord(c) != 0xFE0F)
+
+
 @lru_cache(maxsize=256)
 def emoji_image(ch: str, size: int) -> Image.Image | None:
+    f3d = EMOJI3D / f"{emoji_key(ch)}.png"
+    if not f3d.exists():  # skin tones etc.: try the base emoji
+        f3d = EMOJI3D / f"{emoji_key(ch[0])}.png" if ch else f3d
+    if f3d.exists():
+        im = Image.open(f3d).convert("RGBA")
+        box = im.getbbox()
+        if box:
+            im = im.crop(box)
+            scale = size / max(1, im.height)
+            return im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.LANCZOS)
     ef = emoji_font()
     if ef is None:
         return None
@@ -245,5 +261,31 @@ def emoji_png(text: str, out: Path, size: int = 150) -> tuple[int, int] | None:
     for im in ims:
         img.alpha_composite(im, (x, (size - im.height) // 2))
         x += im.width + gap
+    img.save(out)
+    return img.size
+
+
+def pill_png(text: str, out: Path, size: int = 64, fill: str = "#FFFFFF", ink: str = BLACK,
+             max_w: int = 1000) -> tuple[int, int]:
+    """Rounded label like 'Part 2 🎬' or 'Part 3 on my page 👉' (bold, high contrast, phone-app look)."""
+    words = text.split(" ")
+
+    def text_w(f: ImageFont.FreeTypeFont, size: int) -> int:  # exactly as drawn below
+        return sum(_word_width(wd, f, 0) for wd in words) + int(size * 0.3) * (len(words) - 1)
+    f = font("mont", size)
+    while text_w(f, size) + 2 * int(size * 0.55) > max_w and size > 28:
+        size -= 4
+        f = font("mont", size)
+    pad_x, pad_y = int(size * 0.55), int(size * 0.32)
+    tw = text_w(f, size)
+    w, h = tw + pad_x * 2, int(size * 1.25) + pad_y * 2
+    img = Image.new("RGBA", (w + 16, h + 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((10, 12, w + 10, h + 12), radius=h // 2, fill=(0, 0, 0, 90))   # soft shadow
+    d.rounded_rectangle((6, 6, w + 6, h + 6), radius=h // 2, fill=fill)
+    x = 6 + pad_x
+    for word in words:
+        _draw_word(img, x, 6 + pad_y, word, f, ink, 0)
+        x += _word_width(word, f, 0) + int(size * 0.3)
     img.save(out)
     return img.size

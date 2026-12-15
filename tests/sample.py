@@ -80,3 +80,32 @@ def fake_transcript(timings: list[dict]) -> dict:
                      "words": [{"start": round(tm["start"] + i * step, 3), "end": round(tm["start"] + (i + 1) * step, 3),
                                 "word": w} for i, w in enumerate(words)]})
     return {"segments": segs, "language": "en"}
+
+
+def fake_long(n: int = 1200, seed: int = 1):
+    """A synthetic 20-minute 'stream' for the picker: lines of speech with pauses, a few long quiet patches and
+    some big reactions. Returns (transcript, loudness per second)."""
+    import random
+
+    import numpy as np
+    rnd = random.Random(seed)
+    segs, t = [], 3.0
+    lines = ["what is he doing", "no way bro", "look at this guy", "oh my god", "that's insane", "wait wait wait",
+             "he just stole the car", "chat are you seeing this", "bro", "let's go", "nah this is crazy", "okay okay"]
+    while t < n - 5:
+        if rnd.random() < 0.06:
+            t += rnd.uniform(15, 25)
+            continue
+        dur = rnd.uniform(1.5, 5.0)
+        text = rnd.choice(lines)
+        k = text.split()
+        words = [{"start": round(t + dur * i / len(k), 2), "end": round(t + dur * i / len(k) + dur / len(k) * 0.9, 2),
+                  "word": w} for i, w in enumerate(k)]
+        segs.append({"start": round(t, 2), "end": round(t + dur, 2), "text": text, "words": words})
+        t += dur + rnd.uniform(0.3, 2.5)
+    db = np.full(n, -40.0)
+    for s in segs:
+        db[int(s["start"]):int(s["end"]) + 1] = rnd.uniform(-28, -20)
+    for c in (200, 470, 520, 610, 900, 950, 1010):
+        db[c:c + 3] = -6
+    return {"segments": segs, "language": "en"}, db.astype(np.float32)

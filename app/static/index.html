@@ -49,6 +49,25 @@
         <div class="bar hidden" id="upload-bar"><div></div></div>
       </form>
 
+      <div class="modes">
+        <div class="mode-row"><span class="mode-name">Made for</span>
+          <div class="seg" id="o-platform">
+            <button type="button" data-v="youtube" class="on">▶ YouTube Shorts</button>
+            <button type="button" data-v="tiktok">♪ TikTok</button>
+          </div></div>
+        <div class="mode-row"><span class="mode-name">Clip type</span>
+          <div class="seg" id="o-mode">
+            <button type="button" data-v="moments" class="on">⚡ Best moments</button>
+            <button type="button" data-v="marathon">🏃 Marathon <span class="dim" id="marathon-len">1–3 min</span></button>
+            <button type="button" data-v="series">🎬 Part series <span class="dim">Part 1, 2, 3…</span></button>
+          </div></div>
+        <div class="mode-row hidden" id="series-opts"><span class="mode-name"></span>
+          <label>Parts <select id="o-parts"><option value="0">Auto (3–5)</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+          <label>Each part <select id="o-partlen"><option value="short">Short (45–75 s)</option><option value="normal" selected>Normal (60–90 s)</option><option value="long">Long (90–150 s)</option></select></label>
+        </div>
+        <p class="dim small" id="mode-hint"></p>
+      </div>
+
       <div class="headline-box">
         <div class="hb-fields">
           <label>Headline on the video <span class="dim">(optional · *stars* highlight words · emoji work)</span>
@@ -123,7 +142,7 @@
     <a href="#" class="back">← All videos</a>
     <div class="phead">
       <div><h1 id="b-title">Your links</h1><p class="dim small" id="b-sub"></p></div>
-      <div class="actions"><a class="btn" id="b-zip">Download all clips</a></div>
+      <div class="actions"><a class="btn primary" id="b-kit">📦 Upload kit</a><a class="btn" id="b-zip">Download all clips</a></div>
     </div>
     <div class="card status" id="b-status">
       <div class="row between"><b id="b-msg"></b><span class="dim small" id="b-pct"></span></div>
@@ -141,6 +160,7 @@
         <p class="dim small" id="p-sub"></p>
       </div>
       <div class="actions">
+        <a class="btn primary" id="p-kit">📦 Upload kit</a>
         <a class="btn" id="p-zip">Download all</a>
         <button class="btn" id="p-retry">Redo</button>
         <button class="btn danger" id="p-delete">Delete</button>
@@ -161,6 +181,20 @@
       <div class="row between"><span class="dim small" id="p-tr-msg"></span>
         <div class="row"><button class="btn small hidden" id="p-tr-remove">Stop using my transcript</button>
         <button class="btn primary small" id="p-tr-use">Use this transcript</button></div></div>
+    </details>
+    <details class="card kitbox hidden" id="p-kitbox">
+      <summary><b>📦 Upload kit</b> <span class="dim small">same title &amp; caption on every clip from this video</span></summary>
+      <p class="dim small">Written from this video. Every clip uses it (series parts add "Part 2" and point to the next part).
+        Change it here, then download the kit: the clips numbered in posting order, plus a page with Copy buttons
+        and a posting schedule.</p>
+      <label>Title<input id="k-title" maxlength="100"></label>
+      <label>YouTube description<textarea id="k-desc" rows="5"></textarea></label>
+      <label>TikTok / Reels caption<textarea id="k-cap" rows="3"></textarea></label>
+      <div class="row between"><span class="dim small" id="k-msg"></span>
+        <div class="row"><button class="btn small" id="k-reset">Back to automatic</button>
+          <button class="btn small" id="k-save">Save</button>
+          <a class="btn primary small" id="k-dl">Download upload kit</a></div></div>
+      <div class="kit-preview" id="k-preview"></div>
     </details>
     <p class="summary" id="p-summary"></p>
     <div id="top-out" class="top-out hidden"></div>
@@ -271,6 +305,7 @@
           <label class="check"><input type="checkbox" class="e-captions"> Captions</label>
           <label class="check"><input type="checkbox" class="e-zoom"> Zooms</label>
           <label class="check"><input type="checkbox" class="e-cut"> Cut pauses</label>
+          <label class="check"><input type="checkbox" class="e-cold"> Cold open (best moment first)</label>
         </div>
         <button class="btn primary small e-apply">Save &amp; remake clip</button>
       </div>

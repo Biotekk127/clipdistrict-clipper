@@ -139,6 +139,9 @@ def split_emoji(words: list[dict], duration: float, most: int = 12) -> tuple[lis
 
 # ---- jump cuts -------------------------------------------------------------------------------------------
 
+GENTLE = (2.0, 0.6)  # (pause longer than, shrinks to) for marathon and series clips
+
+
 def pause_cuts(words: list[dict], duration: float, max_pause: float = 1.0, keep_pause: float = 0.3,
                most: int = 12) -> list[tuple[float, float]] | None:
     """Parts of the clip to keep when long pauses are trimmed. Pauses longer than max_pause shrink to
@@ -206,9 +209,10 @@ def _zoompan(times: list[float], fps: int, w: int, h: int) -> str:
 
 def render(src: Path, start: float, end: float, out: Path, fmt: str, layout: str,
            words: list[dict], src_w: int, src_h: int, has_audio: bool, caption_style: str = "highlight", *,
-           src_fps: float = 30.0, zooms: list[float] | None = None, cut_pauses: bool = False,
+           src_fps: float = 30.0, zooms: list[float] | None = None, cut_pauses: bool | str = False,
            headline: str | None = None, headline_style: str = "none", subtitle: str | None = None,
-           rank_list: dict | None = None, badge: int | None = None, uniform: bool = False) -> float:
+           rank_list: dict | None = None, badge: int | None = None, uniform: bool = False,
+           part_label: str | None = None, end_card: str | None = None, label_tail: float | None = None) -> float:
     """Make one clip. Returns its final length in seconds (shorter than end-start when pauses are cut).
     uniform=True gives every output identical settings (30 fps, stereo 48 kHz) so parts of a Top 10 can be
     joined without re-encoding."""
@@ -216,7 +220,10 @@ def render(src: Path, start: float, end: float, out: Path, fmt: str, layout: str
     work = out.parent
     stem = out.stem
     vertical = fmt == "vertical"
-    keep = pause_cuts(words, duration) if cut_pauses else None
+    if cut_pauses == "gentle":  # long clips: only real dead air goes (pauses over 2 s shrink to 0.6 s)
+        keep = pause_cuts(words, duration, GENTLE[0], GENTLE[1], most=max(12, int(duration // 4)))
+    else:
+        keep = pause_cuts(words, duration) if cut_pauses else None
     words = remap_words(words, keep)
     zooms = sorted({round(remap(z, keep), 2) for z in (zooms or [])})
     final = remap(duration, keep) if keep else duration
@@ -291,6 +298,28 @@ def render(src: Path, start: float, end: float, out: Path, fmt: str, layout: str
             layers.append((f"[{next_input}:v]", "0", str(y)))
             next_input += 1
             top_y = y + th + 20
+        if part_label:  # 'Part 2 🎬' under the headline, the whole clip
+            png = work / f"{stem}_part.png"
+            final_part = part_label.lower().startswith("final")
+            pw, ph = overlays.pill_png(part_label, png, size=58, fill="#FF3B3B" if final_part else "#FFFFFF",
+                                       ink="#FFFFFF" if final_part else "#000000")
+            files_made.append(png)
+            extra_inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{final:.3f}", "-i", str(png)]
+            py = top_y if headline and headline_style in ("pop", "bar") else 150
+            layers.append((f"[{next_input}:v]", "(W-w)/2", str(py)))
+            next_input += 1
+            top_y = py + ph + 10
+        if end_card and final > 3:  # 'Part 3 on my page 👉' pops in for the last seconds
+            png = work / f"{stem}_next.png"
+            ew, eh = overlays.pill_png(end_card, png, size=70, fill="#FFE11A", max_w=920)
+            files_made.append(png)
+            show = min(2.5, final * 0.3) if label_tail is None else min(label_tail, final)
+            st = max(0.0, final - show)
+            extra_inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{final:.3f}", "-i", str(png)]
+            chains.append(f"[{next_input}:v]format=rgba,fade=t=in:st={st:.2f}:d=0.2:alpha=1[nxt]")
+            ny = (fg_top + fg_h // 2 - eh // 2) if layout != "fill" else (V_H - eh) // 2
+            layers.append(("[nxt]", "(W-w)/2", str(max(0, ny))))
+            next_input += 1
         if rank_list:
             png = work / f"{stem}_list.png"
             avail = max(300, 1560 - top_y)
