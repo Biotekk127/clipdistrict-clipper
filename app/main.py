@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import kit, learn, store, subs, worker
+from app import cleanup, kit, learn, store, subs, worker
 from app.download import DownloadError, validate_url
 from app.media import MediaError, probe, thumbnail
 
@@ -30,6 +30,7 @@ VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".flv", ".ts", ".m4v", ".avi"}
 async def lifespan(_: FastAPI):
     store.init()
     worker.start()
+    cleanup.start()
     yield
 
 
@@ -182,6 +183,34 @@ def _public(p: dict) -> dict:
     return p
 
 
+class StorageSettings(BaseModel):
+    enabled: bool | None = None
+    keep_downloads_h: Literal[1, 24, 72, 168] | None = None
+    delete_after_days: Literal[0, 3, 7, 14, 30] | None = None
+    max_gb: Literal[0, 5, 10, 20, 50, 100] | None = None
+
+
+def _storage() -> dict:
+    return {"settings": cleanup.settings(), "usage": cleanup.usage(), "last": cleanup.last()}
+
+
+@app.get("/api/storage")
+def storage():
+    return _storage()
+
+
+@app.put("/api/storage")
+def storage_settings(body: StorageSettings):
+    cleanup.save_settings({k: v for k, v in body.model_dump().items() if v is not None})
+    return _storage()
+
+
+@app.post("/api/storage/clean")
+def storage_clean():
+    r = cleanup.run("now", force=True)
+    return {**_storage(), "result": r}
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "ffmpeg": bool(shutil.which(os.environ.get("FFMPEG_BIN", "ffmpeg")))}
@@ -288,7 +317,8 @@ def from_upload(file: UploadFile = File(...), settings: str = Form("{}")):
 
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
-    return _public(_get(pid))
+    p = _get(pid)
+    return {**_public(p), "expires_at": cleanup.expires_at(p)}
 
 
 @app.post("/api/projects/{pid}/retry")

@@ -179,7 +179,48 @@ $("#file-form").addEventListener("submit", (e) => {
 });
 
 const STATUS_LABEL = { done: "Ready", failed: "Failed", queued: "Waiting" };
+/* ---------- storage / auto clean-up ---------- */
+const size = (b) => b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0, Math.round(b / 1024 ** 2))} MB`;
+function ago(t) { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; }
+function drawStorage(r) {
+  const u = r.usage, s = r.settings;
+  $("#st-line").textContent = `Using ${size(u.total)}` + (s.max_gb ? ` of ${s.max_gb} GB` : "") +
+    ` · ${size(u.free)} free on this computer · ` + (s.enabled ? "auto clean-up on" : "auto clean-up off");
+  if (document.activeElement?.closest("#storage") == null) {
+    $("#st-on").checked = s.enabled; $("#st-keep").value = String(s.keep_downloads_h);
+    $("#st-days").value = String(s.delete_after_days); $("#st-max").value = String(s.max_gb);
+  }
+  ["#st-keep", "#st-days", "#st-max"].forEach((id) => ($(id).disabled = !s.enabled));
+  const l = r.last || {};
+  if (l.freed && !$("#st-msg").dataset.busy) $("#st-msg").textContent = `Last clean-up freed ${size(l.freed)} (${ago(l.at)}).`;
+}
+let storageAt = 0;
+async function loadStorage(force) {
+  if (!force && Date.now() - storageAt < 20000) return;  // measuring the folder isn't free: not on every refresh
+  storageAt = Date.now();
+  try { drawStorage(await api("/api/storage")); } catch { /* ignore */ } }
+["#st-on", "#st-keep", "#st-days", "#st-max"].forEach((id) => $(id).addEventListener("change", async () => {
+  try {
+    storageAt = Date.now();
+    drawStorage(await api("/api/storage", { method: "PUT", body: JSON.stringify({ enabled: $("#st-on").checked,
+      keep_downloads_h: +$("#st-keep").value, delete_after_days: +$("#st-days").value, max_gb: +$("#st-max").value }) }));
+    $("#st-msg").textContent = "Saved.";
+  } catch (e) { $("#st-msg").textContent = e.message; }
+}));
+$("#st-clean").addEventListener("click", async (ev) => {
+  ev.target.disabled = true; $("#st-msg").dataset.busy = "1"; $("#st-msg").textContent = "Cleaning up…";
+  try {
+    const r = await api("/api/storage/clean", { method: "POST" });
+    const x = r.result;
+    $("#st-msg").textContent = x.freed ? `Freed ${size(x.freed)}` + (x.removed_videos ? ` · removed ${x.removed_videos} old video(s)` : "") +
+      (x.removed_downloads ? ` · removed ${x.removed_downloads} downloaded video file(s)` : "") : "Nothing to clean up right now.";
+    drawStorage(r); loadHome();
+  } catch (e) { $("#st-msg").textContent = e.message; }
+  finally { ev.target.disabled = false; delete $("#st-msg").dataset.busy; }
+});
+
 async function loadHome() {
+  loadStorage();
   const list = await api("/api/projects");
   api("/api/learning").then((l) => { $("#learn-line").textContent = l.ratings
     ? `The clip picker has learned from ${l.ratings} of your ratings (${l.likes} 👍, ${l.dislikes} 👎)${l.active ? "" : ". It starts using them after 3"}.` : ""; }).catch(() => {});
@@ -256,6 +297,11 @@ function drawProject(p) {
   if (!p.caption_source && p.status === "done" && !$("#p-tr").dataset.opened) { $("#p-tr").open = true; $("#p-tr").dataset.opened = "1"; }
   $("#p-tr-remove").classList.toggle("hidden", !p.has_pasted_transcript);
   $("#p-tr-use").disabled = run;
+  const exp = $("#p-expires");
+  exp.classList.toggle("hidden", !p.expires_at);
+  if (p.expires_at) exp.textContent = `🧹 This video and its clips will be deleted automatically on ` +
+    `${new Date(p.expires_at * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}. ` +
+    `Download the clips you want to keep (change this under Storage on the home page).`;
   $("#top-out").classList.toggle("hidden", !isTop);
   if (isTop) {
     $("#p-sub").textContent = `Top ${(p.items || []).length} · ${p.output ? fmt(p.output.duration) : "being made"}`;

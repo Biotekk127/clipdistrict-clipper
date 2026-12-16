@@ -46,6 +46,10 @@ the meme-bar headline, and two Top-list compilations with the animated rank pop-
 - **📦 Upload kit:** one title, description and caption per video (written from the video; you can edit it), reused on
   every clip, with Part numbers for a series. Downloads as a zip: the clips numbered in posting order, a
   `POST-THIS.html` page with Copy buttons and a posting schedule, and `captions.txt`. Nothing is uploaded for you.
+- **🧹 Automatic clean-up:** downloaded full videos are removed a day after their clips are made (Adjust and Redo
+  re-download just the piece they need). Whole videos go after 2 weeks, and a storage limit (20 GB by default) and
+  a free-disk check run before every download. Videos being worked on are never touched. Every setting is under
+  **Storage** on the home page.
 - **Top 5 / Top 10 maker:** combine clips or uploaded MP4s into one ranked video, with an animated numbered list,
   a "#3" pop-up per moment, and a countdown order.
 - **Learns your taste:** 👍/👎 on clips adjusts the scoring weights for future videos (transparent and local; stored

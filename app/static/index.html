@@ -134,6 +134,26 @@
     <h2>Your videos</h2>
     <p class="dim small" id="learn-line"></p>
     <div id="projects" class="projects"></div>
+    <details class="card storage" id="storage">
+      <summary><b>🧹 Storage</b> <span class="dim small" id="st-line">checking…</span></summary>
+      <p class="dim small">Cleans up by itself so a full disk never slows down or breaks your downloads. It never
+        touches a video that's being worked on, and Adjust and Redo keep working on link videos (they re-download just
+        the piece they need).</p>
+      <div class="grid storage-grid">
+        <label class="check"><input type="checkbox" id="st-on"> Clean up automatically</label>
+        <label>Delete the downloaded full video after
+          <select id="st-keep"><option value="1">1 hour</option><option value="24">1 day</option>
+            <option value="72">3 days</option><option value="168">1 week</option></select></label>
+        <label>Delete whole videos and their clips after
+          <select id="st-days"><option value="3">3 days</option><option value="7">1 week</option>
+            <option value="14">2 weeks</option><option value="30">30 days</option><option value="0">Never</option></select></label>
+        <label>Storage limit
+          <select id="st-max"><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option>
+            <option value="50">50 GB</option><option value="100">100 GB</option><option value="0">No limit</option></select></label>
+      </div>
+      <div class="row between"><span class="dim small" id="st-msg"></span>
+        <button class="btn small" id="st-clean">Clean up now</button></div>
+    </details>
     <p class="dim small footnote">Only post clips of videos you own or have permission to use.</p>
   </section>
 
@@ -171,6 +191,7 @@
       <div class="bar"><div id="p-bar"></div></div>
     </div>
     <div id="p-notes"></div>
+    <p class="dim small hidden" id="p-expires"></p>
     <details class="card transcript hidden" id="p-tr">
       <summary><b>Captions</b> <span class="dim small" id="p-tr-src"></span></summary>
       <p class="dim small">Captions come from YouTube's own captions when the video has them, otherwise from speech

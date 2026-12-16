@@ -186,3 +186,10 @@ html { overflow-anchor: none; }
 .kit-preview { display: grid; gap: 8px; margin-top: 12px; }
 .kit-preview .kp { background: #121215; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-size: 13px; }
 .kit-preview .kp b { color: var(--text); }
+
+/* storage */
+.storage { margin-top: 22px; }
+.storage summary { cursor: pointer; }
+.storage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; align-items: end; }
+.storage-grid label { display: grid; gap: 6px; font-size: 13px; color: var(--dim); }
+.storage-grid .check { display: flex !important; }

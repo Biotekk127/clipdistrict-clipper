@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from app import analyze, captions, posts, store, subs
+from app import analyze, captions, cleanup, posts, store, subs
 from app.download import DownloadError, fetch, fetch_audio, fetch_section
 from app.media import MediaError, extract_speech_audio, locate, probe, thumbnail
 from app.render import concat, render
@@ -110,6 +110,10 @@ def process(pid: str) -> None:
     offset = 0.0  # where the downloaded file starts within the original video
     info = proj.get("info") or {}
     if is_url and not scan:
+        try:  # make room first, so a full disk never slows down or breaks the download
+            cleanup.run("before download", need_bytes=(300 if fast else 3000) * 1024 ** 2)
+        except Exception as e:
+            log.warning("clean-up before download failed: %s", e)
         what = "Downloading the sound (fast mode)" if fast else "Downloading video"
         _status(pid, "downloading", what, 0)
         section = (rs or 0.0, re_ if re_ is not None else float("inf")) if (rs is not None or re_ is not None) else None

@@ -946,3 +946,95 @@ def test_batch_clip_count_follows_the_clip_type(monkeypatch):
             assert all(p["settings"]["clips"] == want and p["settings"]["mode"] == mode and p["settings"]["fast"]
                        for p in ps), mode
         assert c.post("/api/batch", json={"urls": urls, "settings": {"mode": "series", "parts": 1}}).status_code == 422
+
+
+# ---------- automatic clean-up ----------
+
+def _project_with_files(kind="url", status="done", age_h=0.0, source_mb=1, **extra):
+    from app import cleanup  # noqa: F401
+    src = {"kind": kind, "title": "t", **({"url": "https://youtu.be/x"} if kind == "url" else {"filename": "a.mp4"}), **extra}
+    p = store.create(src, dict(store.DEFAULT_SETTINGS))
+    d = store.project_dir(p["id"])
+    (d / "source.mp4").write_bytes(b"\0" * source_mb * 1024 * 1024)
+    (d / "audio.m4a").write_bytes(b"\0" * 1000)
+    (d / "clips" / "clip_1.mp4").write_bytes(b"\0" * 5000)
+    store.update(p["id"], status=status, clips=[{"n": 1, "file": "clip_1.mp4", "start": 0.0, "end": 20.0, "duration": 20.0}])
+    t = time.time() - age_h * 3600
+    os.utime(d / "project.json", (t, t))
+    p = json.loads((d / "project.json").read_text())
+    p["created"] = t
+    (d / "project.json").write_text(json.dumps(p))
+    os.utime(d / "project.json", (t, t))
+    return p["id"]
+
+
+def test_cleanup_removes_old_downloads_and_old_videos_but_never_busy_ones(monkeypatch):
+    from app import cleanup
+    cleanup.save_settings({"enabled": True, "keep_downloads_h": 24, "delete_after_days": 14, "max_gb": 0})
+    fresh = _project_with_files(age_h=1)
+    day_old = _project_with_files(age_h=30)
+    upload_old = _project_with_files(kind="upload", age_h=30)
+    ancient = _project_with_files(age_h=24 * 20)
+    busy = _project_with_files(status="rendering", age_h=24 * 20)
+    r = cleanup.run("test")
+    d = store.project_dir
+    assert (d(fresh) / "source.mp4").exists()                       # too new
+    assert not (d(day_old) / "source.mp4").exists()                 # download gone after a day...
+    assert (d(day_old) / "clips" / "clip_1.mp4").exists() and (d(day_old) / "audio.m4a").exists()  # ...clips kept
+    assert (d(upload_old) / "source.mp4").exists()                  # an upload can't be fetched again: kept
+    assert not d(ancient).exists()                                  # older than 14 days: removed
+    assert (d(busy) / "source.mp4").exists()                        # being worked on: never touched
+    assert r["removed_videos"] == 1 and r["removed_downloads"] == 2 and r["freed"] > 2 * 1024 * 1024
+    assert cleanup.expires_at(store.get(fresh)) > time.time() + 13 * 86400
+    assert cleanup.expires_at(store.get(busy)) is None
+    cleanup.save_settings({"enabled": False})
+    assert cleanup.run("test")["skipped"] and cleanup.expires_at(store.get(fresh)) is None
+
+
+def test_cleanup_frees_space_when_over_the_limit(monkeypatch):
+    from app import cleanup
+    cleanup.save_settings({"enabled": True, "keep_downloads_h": 168, "delete_after_days": 0, "max_gb": 5})
+    monkeypatch.setattr(cleanup, "GB", 1024 * 1024)  # pretend 1 "GB" is 1 MB so the test stays small
+    monkeypatch.setattr(cleanup, "MIN_FREE_GB", 0)
+    old_upload = _project_with_files(kind="upload", age_h=50, source_mb=2)
+    old_link = _project_with_files(age_h=40, source_mb=2)
+    mid = _project_with_files(age_h=30, source_mb=2)
+    new = _project_with_files(age_h=1, source_mb=2)
+    assert cleanup.usage()["total"] > 5 * 1024 * 1024
+    r = cleanup.run("test")
+    d = store.project_dir
+    assert cleanup.usage()["total"] <= 5 * 1024 * 1024, cleanup.usage()
+    assert not (d(old_link) / "source.mp4").exists()   # downloads go first, oldest first
+    assert (d(old_upload) / "source.mp4").exists()     # uploads only if that wasn't enough
+    assert d(new).exists() and d(mid).exists()          # no whole video had to go
+    assert r["removed_videos"] == 0
+
+
+def test_storage_api(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app) as c:
+        s = c.get("/api/storage").json()
+        assert s["settings"]["enabled"] and s["usage"]["free"] > 0
+        r = c.put("/api/storage", json={"keep_downloads_h": 1, "max_gb": 10})
+        assert r.status_code == 200 and r.json()["settings"]["keep_downloads_h"] == 1
+        assert c.put("/api/storage", json={"max_gb": 7}).status_code == 422
+        pid = _project_with_files(age_h=2)
+        r = c.post("/api/storage/clean").json()
+        assert r["result"]["removed_downloads"] == 1 and not (store.project_dir(pid) / "source.mp4").exists()
+        assert c.get(f"/api/projects/{pid}").json()["expires_at"]
+
+
+def test_cleanup_last_resort_removes_oldest_videos_but_keeps_the_newest(monkeypatch):
+    from app import cleanup
+    cleanup.save_settings({"enabled": True, "keep_downloads_h": 168, "delete_after_days": 0, "max_gb": 5})
+    monkeypatch.setattr(cleanup, "GB", 64 * 1024)  # 5 "GB" = 320 KB: smaller than all the clips together
+    monkeypatch.setattr(cleanup, "MIN_FREE_GB", 0)
+    ids = [_project_with_files(age_h=h, source_mb=1) for h in (50, 40, 30, 20)]
+    for pid in ids:  # big clips that can't be re-downloaded
+        (store.project_dir(pid) / "clips" / "clip_1.mp4").write_bytes(b"\0" * 200 * 1024)
+    r = cleanup.run("test")
+    alive = [store.project_dir(pid).exists() for pid in ids]
+    assert alive[-1] and not alive[0] and r["removed_videos"] >= 1, alive
+    assert cleanup.usage()["total"] <= 5 * 64 * 1024 or alive == [False, False, False, True]
