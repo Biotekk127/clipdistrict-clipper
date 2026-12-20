@@ -1,0 +1,50 @@
+# ClipDistrict Clipper: production / public server.
+#   cp .env.example .env   (then set DOMAIN, ACME_EMAIL and APP_PASSWORD)
+#   docker compose -f docker-compose.production.yml up -d --build
+# Only Caddy is reachable from the internet (ports 80/443, automatic HTTPS from Let's Encrypt).
+# The app container has no published port.
+name: clipdistrict-production
+services:
+  clipper:
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+    image: clipdistrict-clipper:production
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      AUTO_UPDATE_DOWNLOADER: ${AUTO_UPDATE_DOWNLOADER:-0}
+    volumes:
+      - clipper-data:/data
+    expose:
+      - "8000"
+    restart: always
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  caddy:
+    image: caddy:2.10-alpine
+    depends_on:
+      clipper:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: always
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  clipper-data:   # projects, clips, the speech model, settings
+  caddy-data:     # HTTPS certificates
+  caddy-config:

@@ -1038,3 +1038,57 @@ def test_cleanup_last_resort_removes_oldest_videos_but_keeps_the_newest(monkeypa
     alive = [store.project_dir(pid).exists() for pid in ids]
     assert alive[-1] and not alive[0] and r["removed_videos"] >= 1, alive
     assert cleanup.usage()["total"] <= 5 * 64 * 1024 or alive == [False, False, False, True]
+
+
+# ---------- server hardening ----------
+
+def test_links_are_limited_to_youtube_and_twitch(monkeypatch):
+    from app.download import DownloadError, validate_url
+    for ok in ("https://www.youtube.com/watch?v=a", "https://youtu.be/a", "https://m.youtube.com/shorts/a",
+               "https://www.twitch.tv/videos/123", "https://clips.twitch.tv/x"):
+        assert validate_url(ok) == ok
+    for bad in ("http://169.254.169.254/latest/meta-data", "http://localhost:8000/api/health", "https://evil.com/youtube.com",
+                "https://youtube.com.evil.com/x", "file:///etc/passwd"):
+        with pytest.raises(DownloadError):
+            validate_url(bad)
+    monkeypatch.setenv("LINK_HOSTS", "vimeo.com")
+    assert validate_url("https://vimeo.com/1")
+    monkeypatch.setenv("ALLOW_ANY_LINK", "1")
+    assert validate_url("https://example.org/v.mp4")
+
+
+def test_other_websites_cannot_send_requests(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    with TestClient(app) as c:
+        r = c.post("/api/storage/clean", headers={"Origin": "https://evil.example"})
+        assert r.status_code == 403
+        assert c.post("/api/storage/clean", headers={"Origin": "http://testserver"}).status_code == 200
+        assert c.post("/api/storage/clean").status_code == 200  # no Origin header (e.g. curl): allowed
+        assert c.get("/api/projects", headers={"Origin": "https://evil.example"}).status_code == 200  # reads: no change
+
+
+def test_optional_password_and_upload_limit(sample, monkeypatch):
+    import base64
+
+    from fastapi.testclient import TestClient
+
+    from app import main
+    monkeypatch.setattr(main, "APP_PASSWORD", "s3cret-demo")
+    monkeypatch.setattr(main, "MAX_UPLOAD_MB", 1)
+    monkeypatch.setattr(worker, "submit", lambda *a, **k: None)
+    auth = {"Authorization": "Basic " + base64.b64encode(b"clipdistrict:s3cret-demo").decode()}
+    wrong = {"Authorization": "Basic " + base64.b64encode(b"clipdistrict:nope").decode()}
+    with TestClient(main.app) as c:
+        assert c.get("/api/health").status_code == 200           # health checks still work
+        r = c.get("/")
+        assert r.status_code == 401 and "Basic" in r.headers["www-authenticate"]
+        assert c.get("/api/projects", headers=wrong).status_code == 401
+        assert c.get("/api/projects", headers=auth).status_code == 200
+        path, _ = sample
+        r = c.post("/api/projects/upload", headers=auth, files={"file": ("big.mp4", b"\0" * (2 * 1024 * 1024))})
+        assert r.status_code == 413
+        assert c.get("/api/projects", headers=auth).json() == []  # nothing half-saved
+        r = c.post("/api/projects/upload", headers=auth, files={"file": ("small.mp4", b"\0" * 1000)})
+        assert r.status_code == 200

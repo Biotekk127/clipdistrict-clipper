@@ -1,0 +1,25 @@
+# Caddy: HTTPS (certificates from Let's Encrypt, renewed automatically) in front of the app.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	# Uploads can be large; the app enforces MAX_UPLOAD_MB itself.
+	request_body {
+		max_size 8GB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+	reverse_proxy clipper:8000 {
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+}

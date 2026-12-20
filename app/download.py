@@ -1,9 +1,14 @@
 """Download a YouTube video or Twitch VOD with yt-dlp (free, no account or API key)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
+
+# Links are limited to the sites the app is made for. On a server this also stops the downloader from being
+# pointed at internal addresses. LINK_HOSTS adds sites (comma-separated); ALLOW_ANY_LINK=1 lifts the limit.
+DEFAULT_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "twitch.tv")
 
 
 class DownloadError(RuntimeError):
@@ -15,6 +20,11 @@ def validate_url(url: str) -> str:
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.netloc or len(url) > 2000:
         raise DownloadError("Paste a full link that starts with https://")
+    if os.environ.get("ALLOW_ANY_LINK") != "1":
+        host = (p.hostname or "").lower().rstrip(".")
+        extra = [h.strip().lower() for h in os.environ.get("LINK_HOSTS", "").split(",") if h.strip()]
+        if not any(host == h or host.endswith("." + h) for h in (*DEFAULT_HOSTS, *extra)):
+            raise DownloadError("Only YouTube and Twitch links work here. For other videos, use Upload file.")
     return url
 
 

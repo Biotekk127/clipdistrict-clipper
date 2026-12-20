@@ -1,6 +1,8 @@
 """ClipDistrict Clipper: paste a YouTube/Twitch link or upload a video, get the best clips."""
 from __future__ import annotations
 
+import base64
+import hmac
 import io
 import json
 import logging
@@ -12,8 +14,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
@@ -24,6 +26,10 @@ from app.media import MediaError, probe, thumbnail
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
 STATIC = Path(__file__).parent / "static"
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".flv", ".ts", ".m4v", ".avi"}
+# Optional settings for running on a server (all off by default; see .env.example):
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")          # set it to require a password for the whole app
+APP_USER = os.environ.get("APP_USER", "clipdistrict")
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "0") or 0)  # 0 = no limit
 
 
 @asynccontextmanager
@@ -35,6 +41,48 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="ClipDistrict Clipper", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+def _password_ok(header: str) -> bool:
+    if not header.lower().startswith("basic "):
+        return False
+    try:
+        user, _, pw = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return hmac.compare_digest(user.encode(), APP_USER.encode()) & hmac.compare_digest(pw.encode(), APP_PASSWORD.encode())
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    # 1. Changes may only come from this app's own page. Without this, any website open in the same browser
+    #    could send requests to the app (cross-site request forgery).
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin") or request.headers.get("referer")
+        if origin:
+            from urllib.parse import urlparse
+            if urlparse(origin).netloc != request.headers.get("host", ""):
+                return JSONResponse({"detail": "Request from another website blocked."}, status_code=403)
+    # 2. Optional password (APP_PASSWORD), for running the app on a server.
+    if APP_PASSWORD and request.url.path != "/api/health" and not _password_ok(request.headers.get("authorization", "")):
+        return Response("Sign in required.", status_code=401, headers={"WWW-Authenticate": 'Basic realm="ClipDistrict"'})
+    return await call_next(request)
+
+
+def _save_upload(file: UploadFile, dest: Path) -> None:
+    """Copy an upload to disk, stopping at MAX_UPLOAD_MB."""
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    done = 0
+    try:
+        with dest.open("wb") as fh:
+            while chunk := file.file.read(4 * 1024 * 1024):
+                done += len(chunk)
+                if limit and done > limit:
+                    raise HTTPException(413, f"That file is bigger than the {MAX_UPLOAD_MB} MB limit.")
+                fh.write(chunk)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
 
 
 CAPTION_STYLES = Literal["highlight", "green", "pop", "streamer", "yellow", "clean", "box"]
@@ -309,8 +357,11 @@ def from_upload(file: UploadFile = File(...), settings: str = Form("{}")):
         raise HTTPException(400, "That doesn't look like a video file (use MP4, MOV, MKV, WEBM, FLV or TS).")
     proj = store.create({"kind": "upload", "filename": name, "title": Path(name).stem}, s.model_dump())
     dest = store.project_dir(proj["id"]) / f"source{ext}"
-    with dest.open("wb") as fh:
-        shutil.copyfileobj(file.file, fh, length=4 * 1024 * 1024)
+    try:
+        _save_upload(file, dest)
+    except HTTPException:
+        store.delete(proj["id"])
+        raise
     worker.submit("process", proj["id"])
     return proj
 
@@ -543,8 +594,11 @@ def top_file(file: UploadFile = File(...)):
     d = store.upload_dir(uid)
     d.mkdir(parents=True)
     src = d / f"source{ext}"
-    with src.open("wb") as fh:
-        shutil.copyfileobj(file.file, fh, length=4 * 1024 * 1024)
+    try:
+        _save_upload(file, src)
+    except HTTPException:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
     try:
         meta = probe(src)
         thumbnail(src, min(2.0, meta["duration"] / 2), d / "thumb.jpg")
