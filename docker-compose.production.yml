@@ -1,5 +1,5 @@
 # ClipDistrict Clipper: production / public server.
-#   cp .env.example .env   (then set DOMAIN, ACME_EMAIL and APP_PASSWORD)
+#   cp .env.example .env   (then set DOMAIN and APP_PASSWORD)
 #   docker compose -f docker-compose.production.yml up -d --build
 # Only Caddy is reachable from the internet (ports 80/443, automatic HTTPS from Let's Encrypt).
 # The app container has no published port.
@@ -34,7 +34,6 @@ services:
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
-      ACME_EMAIL: ${ACME_EMAIL:-}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

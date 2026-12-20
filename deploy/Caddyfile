@@ -1,8 +1,4 @@
 # Caddy: HTTPS (certificates from Let's Encrypt, renewed automatically) in front of the app.
-{
-	email {$ACME_EMAIL}
-}
-
 {$DOMAIN} {
 	encode zstd gzip
 	# Uploads can be large; the app enforces MAX_UPLOAD_MB itself.
