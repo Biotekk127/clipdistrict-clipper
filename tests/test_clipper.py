@@ -221,13 +221,13 @@ def test_post_captions_use_only_real_words():
     clip = {"quote": "No way! Bro he just stole our car!", "reasons": ["Sudden loud reaction (shouting or laughing)"],
             "start": 10.0, "end": 40.0, "duration": 30.0, "peak": 30.0}
     text = "Wait who is that guy? No way! Bro he just stole our car! Call the cops, this is a police chase now"
-    out = posts.build(clip, text, "GTA RP Bank Heist gone wrong", "Los Pollos", rank=1)
+    out = posts.build(clip, text, "GTA RP Bank Heist gone wrong", "Sample Streamer", rank=1)
     assert out["category"] == "Police chase"
     assert all(t.endswith("#shorts") and len(t) <= 100 for t in out["youtube"])
     assert any("No way! Bro he just stole our car!" in t for t in out["youtube"])
     assert any("wait for it" in t for t in out["youtube"])  # peak is late in the clip
-    assert "#GTARP" in out["tiktok"][0] and "#LosPollos" in out["tiktok"][0] and "#fyp" in out["tiktok"][0]
-    assert "🎥 Los Pollos" in out["instagram"][0] and "#reels" in out["instagram"][0]
+    assert "#GTARP" in out["tiktok"][0] and "#SampleStreamer" in out["tiktok"][0] and "#fyp" in out["tiktok"][0]
+    assert "🎥 Sample Streamer" in out["instagram"][0] and "#reels" in out["instagram"][0]
     # Without a transcript: no quote, no invented words, falls back to what the audio showed.
     bare = posts.build({**clip, "quote": None, "peak": 12.0}, "", "IMG_1234", None, rank=2)
     assert bare["category"] == "Crazy reaction"
@@ -541,7 +541,7 @@ def test_youtube_captions_are_used_first(sample, monkeypatch, tmp_path):
     def fake_fetch(url, dest, on_progress, section):
         out = dest / "source.mp4"
         out.write_bytes(path.read_bytes())
-        return {"path": out, "title": "Joe reacts", "uploader": "Joe Bartolozzi", "duration": 9000, "thumbnail": None,
+        return {"path": out, "title": "Streamer reacts", "uploader": "Sample Streamer", "duration": 9000, "thumbnail": None,
                 "webpage_url": url, "site": "Youtube", "heatmap": []}
 
     monkeypatch.setattr(w, "fetch", fake_fetch)
@@ -606,13 +606,13 @@ def test_headline_written_before_clipping_goes_on_every_clip(sample, monkeypatch
     from app.main import app
     path, timings = sample
     monkeypatch.setattr(worker, "_transcribe", lambda *a, **k: fake_transcript(timings))
-    pid = make_project(path, clips=2, headline="bar", headline_text="Joe Bart *loses it* 😭")
+    pid = make_project(path, clips=2, headline="bar", headline_text="Streamer *loses it* 😭")
     worker.process(pid)
     clips = store.get(pid)["clips"]
-    assert clips and all(c["style"]["headline"] == "Joe Bart *loses it* 😭" and c["style"]["headline_style"] == "bar"
+    assert clips and all(c["style"]["headline"] == "Streamer *loses it* 😭" and c["style"]["headline_style"] == "bar"
                          for c in clips)
     with TestClient(app) as c:
-        r = c.get("/api/preview/headline.png", params={"text": "Joe Bart *loses it* 😭", "style": "pop"})
+        r = c.get("/api/preview/headline.png", params={"text": "Streamer *loses it* 😭", "style": "pop"})
         assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
         assert c.get("/api/preview/headline.png", params={"text": "x", "style": "comic"}).status_code == 422
         bad = c.post("/api/projects", json={"url": "https://youtu.be/x", "settings": {"headline_text": "x" * 200}})
@@ -809,7 +809,7 @@ def test_post_text_numbers_parts_and_follows_the_platform():
                 "end": 100.0 + dur, "peak": 110.0, "duration": dur}
         if part:
             clip.update(part=part, parts=parts)
-        return posts.build(clip, "no way bro he stole the car", "Joe reacts", "Joe Bart", 1,
+        return posts.build(clip, "no way bro he stole the car", "Streamer reacts", "Sample Streamer", 1,
                            "https://www.youtube.com/watch?v=abc", platform=platform)
     p2 = mk("tiktok", 70, 2, 3)
     assert "(Part 2)" in p2["youtube"][0]
@@ -910,14 +910,14 @@ def test_series_marathon_and_upload_kit_end_to_end(sample, monkeypatch, tmp_path
         assert k["title"] and not k["custom"] and len(k["clips"]) == len(parts)
         assert [x["file"] for x in k["clips"]][:2] == ["01 Part 1.mp4", "02 Part 2.mp4" if len(parts) > 2 else "02 Final Part.mp4"]
         assert k["clips"][0]["when"] == "Post first"
-        r = c.put(f"/api/projects/{pid}/kit", json={"title": "Joe Bart can't stop laughing 😭", "description": "Credit: Joe",
-                                                    "caption": "he lost it 💀 #joebart"})
+        r = c.put(f"/api/projects/{pid}/kit", json={"title": "Streamer can't stop laughing 😭", "description": "Credit: Streamer",
+                                                    "caption": "he lost it 💀 #streamer"})
         assert r.status_code == 200 and r.json()["custom"]
         k = r.json()["clips"]
-        assert k[0]["title"].startswith("Joe Bart can't stop laughing 😭 (Part 1)")
-        assert k[-1]["title"].startswith("Joe Bart can't stop laughing 😭 (Final Part)")
+        assert k[0]["title"].startswith("Streamer can't stop laughing 😭 (Part 1)")
+        assert k[-1]["title"].startswith("Streamer can't stop laughing 😭 (Final Part)")
         assert all("#shorts" not in x["title"] for x in k)  # TikTok mode
-        assert k[0]["caption"].startswith("Part 1") and "he lost it 💀 #joebart" in k[0]["caption"]
+        assert k[0]["caption"].startswith("Part 1") and "he lost it 💀 #streamer" in k[0]["caption"]
         z = c.get(f"/api/projects/{pid}/kit.zip")
         assert z.status_code == 200
         zf = zipfile.ZipFile(io.BytesIO(z.content))
@@ -925,8 +925,8 @@ def test_series_marathon_and_upload_kit_end_to_end(sample, monkeypatch, tmp_path
         assert names[0] == "01 Part 1.mp4" and "POST-THIS.html" in names and "captions.txt" in names
         assert len([n for n in names if n.endswith(".mp4")]) == len(parts)
         page = zf.read("POST-THIS.html").decode()
-        assert "Joe Bart can&#x27;t stop laughing" in page and "Copy" in page and "01 Part 1.mp4" in page
-        assert "he lost it 💀 #joebart" in zf.read("captions.txt").decode()
+        assert "Streamer can&#x27;t stop laughing" in page and "Copy" in page and "01 Part 1.mp4" in page
+        assert "he lost it 💀 #streamer" in zf.read("captions.txt").decode()
         assert c.delete(f"/api/projects/{pid}/kit").json()["custom"] is False
         assert c.get(f"/api/projects/{mid}/kit").json()["clips"][0]["file"] == "01 Clip 1.mp4"
         empty = make_project(path)
@@ -1055,6 +1055,9 @@ def test_links_are_limited_to_youtube_and_twitch(monkeypatch):
     assert validate_url("https://vimeo.com/1")
     monkeypatch.setenv("ALLOW_ANY_LINK", "1")
     assert validate_url("https://example.org/v.mp4")
+    monkeypatch.setenv("DISABLE_LINKS", "1")   # uploads-only servers (public demos)
+    with pytest.raises(DownloadError, match="turned off"):
+        validate_url("https://www.youtube.com/watch?v=a")
 
 
 def test_other_websites_cannot_send_requests(monkeypatch):

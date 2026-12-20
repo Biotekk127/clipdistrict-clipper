@@ -98,6 +98,13 @@ cd clipdistrict-clipper && sh start.sh
 It opens **http://localhost:8080**. The first start takes a few minutes. To stop it: Docker Desktop → Containers →
 stop **clipdistrict-clipper**.
 
+### Run it on a server (HTTPS)
+
+`docker-compose.production.yml` runs the app behind Caddy with automatic HTTPS, an optional password, an upload limit
+and pinned dependencies. Copy `.env.example` to `.env`, set `DOMAIN` and `APP_PASSWORD`, then run
+`docker compose -f docker-compose.production.yml up -d --build`. Full guide: [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md).
+Clean-install walkthrough: [docs/BUYER_INSTALLATION_GUIDE.md](docs/BUYER_INSTALLATION_GUIDE.md).
+
 ## Use it
 
 1. Paste a link (or switch to **Upload file**) and click **Get clips**.

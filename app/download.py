@@ -20,6 +20,8 @@ def validate_url(url: str) -> str:
     p = urlparse(url)
     if p.scheme not in ("http", "https") or not p.netloc or len(url) > 2000:
         raise DownloadError("Paste a full link that starts with https://")
+    if os.environ.get("DISABLE_LINKS") == "1":
+        raise DownloadError("Links are turned off on this server. Use Upload file.")
     if os.environ.get("ALLOW_ANY_LINK") != "1":
         host = (p.hostname or "").lower().rstrip(".")
         extra = [h.strip().lower() for h in os.environ.get("LINK_HOSTS", "").split(",") if h.strip()]
