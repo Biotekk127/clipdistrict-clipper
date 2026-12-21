@@ -5,6 +5,7 @@ let pollTimer = null;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
+  if (r.status === 401) { location.replace("/login"); throw new Error("Sign in required."); }
   if (!r.ok) {
     let msg = `Error ${r.status}`;
     try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || msg); } catch {}
@@ -735,3 +736,16 @@ window.addEventListener("hashchange", () => {
 if (location.hash === "#/top") loadPool();
 document.querySelectorAll("#home-link, .back").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); location.hash = ""; }));
 poll();
+
+
+// Owner sign-in: show "Sign out" when the app is password-locked.
+(async () => {
+  try {
+    const s = await api("/api/session");
+    const b = document.getElementById("signout");
+    if (s.locked && b) {
+      b.hidden = false;
+      b.addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); location.replace("/login"); });
+    }
+  } catch {}
+})();

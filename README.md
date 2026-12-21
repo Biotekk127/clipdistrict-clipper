@@ -98,6 +98,13 @@ cd clipdistrict-clipper && sh start.sh
 It opens **http://localhost:8080**. The first start takes a few minutes. To stop it: Docker Desktop → Containers →
 stop **clipdistrict-clipper**.
 
+### Owner password
+
+The first time you run `sh start.sh` it asks you to choose an owner password. After that, the app opens on a sign-in
+screen and nothing works until the password is entered (you stay signed in for 30 days; **Sign out** is at the top
+right). The password is saved only in the `.env` file on your computer, which is never uploaded to GitHub. To change
+it, edit `APP_PASSWORD` in `.env` and run `sh start.sh` again; that signs every browser out.
+
 ### Run it on a server (HTTPS)
 
 `docker-compose.production.yml` runs the app behind Caddy with automatic HTTPS, an optional password, an upload limit

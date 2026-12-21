@@ -8,7 +8,7 @@ There are two configurations. Both build from the same source.
 | Dockerfile | `Dockerfile` | `Dockerfile.production` (fully pinned with `requirements.lock`) |
 | Reachable at | `http://localhost:8080`, this computer only | `https://<DOMAIN>` through Caddy |
 | HTTPS | No (not needed on localhost) | Yes, automatic Let's Encrypt certificates |
-| Password | None | `APP_PASSWORD` (strongly recommended) |
+| Owner password | Asked once by `start.sh` (optional) | `APP_PASSWORD` (strongly recommended) |
 | Data | `./data` folder | Docker named volume `clipper-data` |
 | Downloader updates | yt-dlp self-updates at start | Off. Update by rebuilding |
 | Restart policy | `unless-stopped` | `always` |
@@ -46,7 +46,7 @@ cp .env.example .env
 docker compose -f docker-compose.production.yml up -d --build
 docker compose -f docker-compose.production.yml ps        # both services "healthy"/"running"
 ```
-Open `https://<DOMAIN>` and sign in as `APP_USER` (default `clipdistrict`) with `APP_PASSWORD`. Caddy gets the
+Open `https://<DOMAIN>` and enter `APP_PASSWORD` on the owner sign-in screen. Caddy gets the
 certificate on the first request; that can take up to a minute.
 
 **Stop / start / update**
@@ -60,7 +60,8 @@ git pull && docker compose -f docker-compose.production.yml up -d --build   # up
 | Variable | Default | Meaning |
 |---|---|---|
 | `DOMAIN` | (required in production) | Domain for HTTPS |
-| `APP_USER` / `APP_PASSWORD` | `clipdistrict` / empty | HTTP Basic sign-in for the whole app. Empty means no password, which is acceptable only on localhost |
+| `APP_PASSWORD` | empty | Owner password. Shows a sign-in screen; signed-in browsers stay signed in for 30 days; 5 wrong tries in 15 min from one address are blocked. Empty means no password |
+| `APP_USER` | `clipdistrict` | User name for scripts that use HTTP Basic (`curl -u clipdistrict:PASSWORD`) |
 | `MAX_UPLOAD_MB` | 4096 in the example (0 = no limit) | Largest upload |
 | `LINK_HOSTS` | empty | Extra sites allowed for links (comma-separated) |
 | `ALLOW_ANY_LINK` | 0 | 1 lifts the link allowlist (not advised on servers) |

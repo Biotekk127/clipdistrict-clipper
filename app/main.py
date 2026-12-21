@@ -15,11 +15,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import cleanup, kit, learn, store, subs, worker
+from app import auth, cleanup, kit, learn, store, subs, worker
 from app.download import DownloadError, validate_url
 from app.media import MediaError, probe, thumbnail
 
@@ -63,10 +63,69 @@ async def guard(request: Request, call_next):
             from urllib.parse import urlparse
             if urlparse(origin).netloc != request.headers.get("host", ""):
                 return JSONResponse({"detail": "Request from another website blocked."}, status_code=403)
-    # 2. Optional password (APP_PASSWORD), for running the app on a server.
-    if APP_PASSWORD and request.url.path != "/api/health" and not _password_ok(request.headers.get("authorization", "")):
-        return Response("Sign in required.", status_code=401, headers={"WWW-Authenticate": 'Basic realm="ClipDistrict"'})
+    # 2. Owner password (APP_PASSWORD): everything except the sign-in screen needs the owner signed in.
+    path = request.url.path
+    if APP_PASSWORD and path not in OPEN_PATHS and not _signed_in(request):
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "Sign in required."}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
     return await call_next(request)
+
+
+OPEN_PATHS = {"/api/health", "/login", "/api/login"}
+
+
+def _signed_in(request: Request) -> bool:
+    if auth.token_ok(request.cookies.get(auth.COOKIE), APP_PASSWORD):
+        return True
+    return _password_ok(request.headers.get("authorization", ""))  # scripts (curl -u) can still use the password
+
+
+def _client_addr(request: Request) -> str:
+    # Behind Caddy the real address is the last one Caddy added; directly, it's the connecting address.
+    fwd = request.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else "unknown")
+
+
+class Login(BaseModel):
+    password: str = Field(..., max_length=500)
+
+
+@app.get("/login")
+def login_page():
+    if not APP_PASSWORD:
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC / "login.html", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/login")
+def login(body: Login, request: Request):
+    if not APP_PASSWORD:
+        return {"ok": True}
+    addr = _client_addr(request)
+    if auth.too_many_fails(addr):
+        raise HTTPException(429, "Too many wrong passwords. Wait 15 minutes and try again.")
+    if not auth.password_matches(body.password, APP_PASSWORD):
+        auth.record_fail(addr)
+        raise HTTPException(401, "Wrong password.")
+    auth.clear_fails(addr)
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    r = JSONResponse({"ok": True})
+    r.set_cookie(auth.COOKIE, auth.make_token(APP_PASSWORD), max_age=auth.SESSION_DAYS * 86400,
+                 httponly=True, samesite="strict", secure=secure, path="/")
+    return r
+
+
+@app.post("/api/logout")
+def logout():
+    r = JSONResponse({"ok": True})
+    r.delete_cookie(auth.COOKIE, path="/")
+    return r
+
+
+@app.get("/api/session")
+def session():
+    return {"locked": bool(APP_PASSWORD)}
 
 
 def _save_upload(file: UploadFile, dest: Path) -> None:

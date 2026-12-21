@@ -7,6 +7,9 @@ services:
       - "127.0.0.1:${PORT:-8080}:8000"   # only reachable from this computer
     volumes:
       - ./data:/data                     # your videos, clips and the speech model live here
+    env_file:
+      - path: .env                       # owner password (APP_PASSWORD), made by start.sh; never committed
+        required: false
     environment:
       AUTO_UPDATE_DOWNLOADER: "1"
     restart: unless-stopped

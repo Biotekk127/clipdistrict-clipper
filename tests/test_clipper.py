@@ -1085,8 +1085,9 @@ def test_optional_password_and_upload_limit(sample, monkeypatch):
     wrong = {"Authorization": "Basic " + base64.b64encode(b"clipdistrict:nope").decode()}
     with TestClient(main.app) as c:
         assert c.get("/api/health").status_code == 200           # health checks still work
-        r = c.get("/")
-        assert r.status_code == 401 and "Basic" in r.headers["www-authenticate"]
+        r = c.get("/", follow_redirects=False)                    # the app page sends you to the sign-in screen
+        assert r.status_code == 303 and r.headers["location"] == "/login"
+        assert "www-authenticate" not in r.headers               # no browser pop-up
         assert c.get("/api/projects", headers=wrong).status_code == 401
         assert c.get("/api/projects", headers=auth).status_code == 200
         path, _ = sample
@@ -1095,3 +1096,53 @@ def test_optional_password_and_upload_limit(sample, monkeypatch):
         assert c.get("/api/projects", headers=auth).json() == []  # nothing half-saved
         r = c.post("/api/projects/upload", headers=auth, files={"file": ("small.mp4", b"\0" * 1000)})
         assert r.status_code == 200
+
+
+def test_owner_sign_in_screen(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app import auth, main
+    monkeypatch.setattr(main, "APP_PASSWORD", "Owner-Pass!9")
+    monkeypatch.setattr(auth, "_fails", {})
+    with TestClient(main.app) as c:
+        page = c.get("/login")
+        assert page.status_code == 200 and "Owner sign-in" in page.text
+        assert "Owner-Pass" not in page.text                     # the password is never sent to the browser
+        assert c.get("/style.css", follow_redirects=False).status_code == 303
+        assert c.get("/api/projects").status_code == 401
+        assert c.post("/api/login", json={"password": "wrong"}).status_code == 401
+        r = c.post("/api/login", json={"password": "Owner-Pass!9"})
+        assert r.status_code == 200
+        cookie = r.headers["set-cookie"]
+        assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Owner-Pass" not in cookie
+        assert c.get("/api/projects").status_code == 200        # signed in by the cookie
+        assert c.get("/").status_code == 200 and "CLIPDISTRICT" in c.get("/").text
+        assert c.get("/api/session").json() == {"locked": True}
+        # A changed password signs every browser out.
+        monkeypatch.setattr(main, "APP_PASSWORD", "New-Pass!1")
+        assert c.get("/api/projects").status_code == 401
+        monkeypatch.setattr(main, "APP_PASSWORD", "Owner-Pass!9")
+        assert c.get("/api/projects").status_code == 200
+        c.post("/api/logout")
+        assert c.get("/api/projects").status_code == 401
+        # Forged or expired cookies don't work.
+        c.cookies.set(auth.COOKIE, "9999999999.deadbeef")
+        assert c.get("/api/projects").status_code == 401
+        c.cookies.set(auth.COOKIE, auth.make_token("Owner-Pass!9", now=0))
+        assert c.get("/api/projects").status_code == 401
+        # Guessing is slowed down: after 5 wrong passwords, even the right one waits.
+        c.cookies.clear()
+        for _ in range(5):
+            assert c.post("/api/login", json={"password": "guess"}).status_code == 401
+        assert c.post("/api/login", json={"password": "Owner-Pass!9"}).status_code == 429
+
+
+def test_no_password_means_no_sign_in(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    monkeypatch.setattr(main, "APP_PASSWORD", "")
+    with TestClient(main.app) as c:
+        assert c.get("/api/projects").status_code == 200
+        assert c.get("/login", follow_redirects=False).headers["location"] == "/"
+        assert c.get("/api/session").json() == {"locked": False}
