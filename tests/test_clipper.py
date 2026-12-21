@@ -172,7 +172,7 @@ def test_api_upload_adjust_zip_delete(sample, monkeypatch):
     path, timings = sample
     monkeypatch.setattr(worker, "_transcribe", lambda *a, **k: fake_transcript(timings))
     with TestClient(app) as c:
-        assert c.get("/").status_code == 200 and "CLIPDISTRICT" in c.get("/").text
+        assert c.get("/").status_code == 200 and "ClipDistrict" in c.get("/").text
         assert c.post("/api/projects", json={"url": "not a link"}).status_code == 400
         assert c.post("/api/projects", json={"url": "https://youtu.be/x", "settings": {"min_len": 50, "max_len": 20}}).status_code == 422
         bad = c.post("/api/projects/upload", files={"file": ("notes.txt", b"hello", "text/plain")})
@@ -1109,6 +1109,10 @@ def test_owner_sign_in_screen(monkeypatch, tmp_path):
         assert page.status_code == 200 and "Owner sign-in" in page.text
         assert "Owner-Pass" not in page.text                     # the password is never sent to the browser
         assert c.get("/style.css", follow_redirects=False).status_code == 303
+        assert c.get("/app.js", follow_redirects=False).status_code == 303
+        # Only the sign-in screen's own logo and fonts load before signing in.
+        assert c.get("/logo.svg").status_code == 200 and c.get("/fonts/jost.woff2").status_code == 200
+        assert c.get("/fonts/Jost-OFL.txt", follow_redirects=False).status_code == 303
         assert c.get("/api/projects").status_code == 401
         assert c.post("/api/login", json={"password": "wrong"}).status_code == 401
         r = c.post("/api/login", json={"password": "Owner-Pass!9"})
@@ -1116,7 +1120,7 @@ def test_owner_sign_in_screen(monkeypatch, tmp_path):
         cookie = r.headers["set-cookie"]
         assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Owner-Pass" not in cookie
         assert c.get("/api/projects").status_code == 200        # signed in by the cookie
-        assert c.get("/").status_code == 200 and "CLIPDISTRICT" in c.get("/").text
+        assert c.get("/").status_code == 200 and "ClipDistrict" in c.get("/").text
         assert c.get("/api/session").json() == {"locked": True}
         # A changed password signs every browser out.
         monkeypatch.setattr(main, "APP_PASSWORD", "New-Pass!1")

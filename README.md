@@ -246,5 +246,5 @@ members-only restrictions.
 ## License
 
 Code: MIT (see `LICENSE`). Bundled fonts (Anton, Luckiest Guy, Montserrat) are under the SIL Open Font License; see
-`app/fonts/`. The 3D emoji in `app/emoji3d/` are Microsoft's Fluent Emoji (MIT); `tools/fetch_emoji3d.py` shows how
+`app/fonts/`. The page fonts (Marcellus, Jost) are also under the SIL Open Font License; see `app/static/fonts/`. The 3D emoji in `app/emoji3d/` are Microsoft's Fluent Emoji (MIT); `tools/fetch_emoji3d.py` shows how
 the set was made. Emoji not in the set fall back to Noto Color Emoji.

@@ -72,7 +72,8 @@ async def guard(request: Request, call_next):
     return await call_next(request)
 
 
-OPEN_PATHS = {"/api/health", "/login", "/api/login"}
+# The sign-in screen's own logo and fonts load before you sign in. They are public files that ship with the app.
+OPEN_PATHS = {"/api/health", "/login", "/api/login", "/logo.svg", "/fonts/marcellus.woff2", "/fonts/jost.woff2"}
 
 
 def _signed_in(request: Request) -> bool:
