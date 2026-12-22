@@ -120,7 +120,7 @@ def start_sign_in(redirect_uri: str) -> tuple[str, str]:
         _states[state] = {"until": now + STATE_S, "verifier": verifier, "redirect": redirect_uri}
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     q = {"client_id": c["id"], "redirect_uri": redirect_uri, "response_type": "code", "scope": " ".join(SCOPES),
-         "access_type": "offline", "prompt": "consent", "state": state,
+         "access_type": "offline", "prompt": "select_account consent", "state": state,
          "code_challenge": challenge, "code_challenge_method": "S256"}
     return f"{AUTH_URL}?{urllib.parse.urlencode(q)}", state
 
