@@ -141,8 +141,9 @@ def finish_sign_in(state: str, code: str) -> None:
         _revoke(t.get("refresh_token") or t.get("access_token"))
         raise YouTubeError("Both permissions are needed: your videos and their analytics. Connect again and leave "
                            "both boxes ticked.")
+    _access.update({"for": t["refresh_token"], "token": t["access_token"],
+                    "until": time.time() + t.get("expires_in", 3600) - 60})
     _write("token.json", {"refresh_token": t["refresh_token"], "at": time.time()})
-    _access.update(token=t["access_token"], until=time.time() + t.get("expires_in", 3600) - 60)
     _error = None
 
 
@@ -170,15 +171,16 @@ def _token(form: dict) -> dict:
 
 
 def _access_token() -> str:
-    if _access.get("until", 0) > time.time():
-        return _access["token"]
     c, refresh = client(), _read("token.json", {}).get("refresh_token")
+    a = dict(_access)
+    if refresh and a.get("for") == refresh and a["until"] > time.time():  # never another account's pass
+        return a["token"]
     if not c or not refresh:
         raise YouTubeError("Connect your YouTube channel first.", reconnect=True)
     t = _token({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": c["id"],
                 "client_secret": c["secret"]})
-    _access.update(token=t["access_token"], until=time.time() + t.get("expires_in", 3600) - 60)
-    return _access["token"]
+    _access.update({"for": refresh, "token": t["access_token"], "until": time.time() + t.get("expires_in", 3600) - 60})
+    return t["access_token"]
 
 
 # ---- talking to Google ----
@@ -316,10 +318,10 @@ def _merge(videos: dict, rows: list[dict], names: dict[str, str]) -> None:
             v.update({mine: r[theirs] for theirs, mine in names.items() if r.get(theirs) is not None})
 
 
-def sync() -> bool:
-    """Fetch the numbers and match new videos to clips. False: another update is already running."""
+def sync(wait: bool = False) -> bool:
+    """Fetch the numbers and match new videos to clips. False: another update is already running (and wait is off)."""
     global _error
-    if not _sync_lock.acquire(blocking=False):
+    if not _sync_lock.acquire(blocking=wait):
         return False
     try:
         token = _read("token.json", {}).get("refresh_token")
@@ -332,9 +334,10 @@ def sync() -> bool:
         auto_link()
         _error = None
     except YouTubeError as e:
-        _error = str(e)
-        if e.reconnect:
-            _access.clear()
+        if _read("token.json", {}).get("refresh_token") == token:  # not about an account you've since left
+            _error = str(e)
+            if e.reconnect:
+                _access.clear()
     except Exception:
         log.exception("YouTube update failed")
         _error = "The update failed. The details are in the app's log."

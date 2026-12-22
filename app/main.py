@@ -176,6 +176,7 @@ class Settings(BaseModel):
     skip_intro: int = Field(30, ge=0, le=900)
     fast: bool = False  # download only the sound to scan, then only each clip's video; clips made in parallel
     accuracy: Literal["fast", "accurate"] = "fast"
+    listen: Literal["auto", "all", "off"] = "auto"  # without captions: the best parts of a long video, all, or none
     range_start: str | None = Field(None, max_length=12)
     range_end: str | None = Field(None, max_length=12)
 
@@ -599,7 +600,7 @@ def youtube_callback(request: Request, state: str = "", code: str = "", error: s
             raise youtube.YouTubeError("You closed Google's window before allowing access."
                                        if error == "access_denied" else f"Google said: {error[:100] or 'no code'}")
         youtube.finish_sign_in(state, code)
-        threading.Thread(target=youtube.sync, daemon=True).start()
+        threading.Thread(target=youtube.sync, args=(True,), daemon=True).start()  # after any update still running
     except youtube.YouTubeError as e:
         youtube.set_error(str(e))
     # A page that moves on by itself, not a redirect: then the browser sends the owner's sign-in cookie again.

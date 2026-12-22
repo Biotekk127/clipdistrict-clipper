@@ -211,3 +211,11 @@ def test_clips_are_remembered_after_clean_up(google):
     row = youtube.clips()[f"{pid}:1"]
     assert row["features"] == {"react": .5} and "My stream" in row["names"]
     json.dumps(row)
+
+
+def test_switching_accounts_never_uses_the_old_accounts_pass(google):
+    with TestClient(main.app) as c:
+        sign_in(c, google)
+        wait_sync()
+        youtube._access.update({"for": "someone else", "token": "theirs"})
+        assert youtube._access_token() == "access"

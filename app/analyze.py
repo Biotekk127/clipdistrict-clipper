@@ -209,6 +209,43 @@ def speech_units(segs: list[dict], db: np.ndarray, lo: float, hi: float) -> list
     return out
 
 
+def listen_spans(sig: dict[str, np.ndarray], lo: float, hi: float, width: float, budget: float,
+                 focus: str = "streamer", tune: dict[str, float] | None = None) -> list[tuple[float, float]]:
+    """The parts of a long stream worth listening to, from its sound and picture alone: about `budget` seconds in
+    windows of `width`. Half goes to the best window of each equal stretch, so a quiet hour still gets heard; the
+    rest goes to the strongest moments anywhere."""
+    n = sig["db"].size
+    w = weights(False, sig.get("heat") is not None, focus, tune)
+    score = _smooth(sum(w[k] * sig[k] for k in w).astype(np.float32), 5)
+    left = score.copy()
+    taken: list[tuple[float, float]] = []
+
+    def take(a: int, b: int) -> bool:
+        i = a + int(np.argmax(left[a:b]))
+        if left[i] < 0:
+            return False
+        start = min(max(lo, lo + i - 0.6 * width), max(lo, hi - width))  # more before the moment than after it
+        taken.append((start, min(hi, start + width)))
+        left[max(0, int(i - 0.8 * width)): int(i + 0.8 * width) + 1] = -1
+        return True
+
+    windows = max(2, int(budget / width))
+    even = windows // 2
+    for k in range(even):
+        a, b = n * k // even, n * (k + 1) // even
+        if b > a:
+            take(a, b)
+    while len(taken) < windows and take(0, n):
+        pass
+    out: list[list[float]] = []
+    for a, b in sorted(taken):
+        if out and a - out[-1][1] < 30:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(round(a, 2), round(b, 2)) for a, b in out]
+
+
 STARTS_MID_THOUGHT = re.compile(r"^\s*(and|but|so|because|cause|or|then|which|that)\b", re.I)
 
 
@@ -231,9 +268,11 @@ def _prepare(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict 
     # Seconds that gentle jump cuts (render.GENTLE) will take out, so long clips are measured as watched.
     cut = np.zeros(n, dtype=np.float32)
     prev = None
+    # On a long stream only some parts are listened to. The time between them isn't a pause anyone will cut.
+    skipped = [a for a, _ in (transcript or {}).get("heard") or []]
     for sg in segs:
         for wd in sg.get("words") or []:
-            if prev is not None and wd["start"] - prev > 2.0:
+            if prev is not None and wd["start"] - prev > 2.0 and not any(prev < a <= wd["start"] for a in skipped):
                 i = int(prev - lo)
                 if 0 <= i < n:
                     cut[i] += (wd["start"] - prev) - 0.6

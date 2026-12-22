@@ -152,7 +152,7 @@
                 <label>Only use from<input id="o-from" class="mono" placeholder="1:00:00"></label>
                 <label>to<input id="o-to" class="mono" placeholder="2:30:00"></label>
               </div>
-              <p class="hint">For long Twitch VODs, a part is much faster: only that part is downloaded.</p>
+              <p class="hint">Only that part is downloaded.</p>
             </fieldset>
             <fieldset><legend>Picture</legend>
               <label>Shape
@@ -165,6 +165,9 @@
             <fieldset><legend>Analysis</legend>
               <label>What to look for
                 <select id="o-focus"><option value="streamer">The streamer's reactions</option><option value="action">Big game action</option></select></label>
+              <label>Listen to
+                <select id="o-listen"><option value="auto">Best parts of long videos</option><option value="all">Every word (slow on long videos)</option><option value="off">Nothing, no captions (fastest)</option></select></label>
+              <p class="hint">Only for videos without YouTube captions, like Twitch VODs and uploads.</p>
               <label>Speech recognition
                 <select id="o-accuracy"><option value="fast">Fast</option><option value="accurate">More accurate (slower)</option></select></label>
               <label class="switch"><input type="checkbox" id="o-fast"><span>Fast download <small>links only: gets just the sound first, then the seconds each clip needs</small></span></label>

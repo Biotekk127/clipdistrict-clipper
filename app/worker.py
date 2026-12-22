@@ -10,6 +10,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlparse
 
 from app import analyze, captions, cleanup, posts, store, subs
 from app.download import DownloadError, fetch, fetch_audio, fetch_section
@@ -22,6 +23,8 @@ WORKERS = 2          # videos worked on at the same time
 FAST_PARALLEL = 3    # clips of one video downloaded/made at the same time in fast mode
 PAD = 4.0            # fast mode: extra seconds downloaded around each clip, so it can be nudged later
 SHORTS_MAX = analyze.SHORTS_MAX
+LONG = 40 * 60       # without captions, videos longer than this are listened to only around their best moments
+LISTEN = {"moments": (100.0, 30 * 60), "marathon": (420.0, 45 * 60), "series": (1200.0, 60 * 60)}  # window, total
 COLD_OPEN = (1.0, 1.8)  # marathon hook: seconds before and after the biggest moment, shown first
 PART_EMOJI = ["🎬", "👀", "🔥", "😳", "🤯", "💀"]
 _speech_lock = threading.Lock()  # one speech model, used by one job at a time
@@ -164,7 +167,7 @@ def process(pid: str) -> None:
         source = "pasted" if transcript else None
         if not transcript:
             notes.append("The transcript you pasted doesn't cover this part of the video, so it wasn't used.")
-    if transcript is None and is_url:
+    if transcript is None and is_url and _is_youtube(proj["source"]["url"]):  # Twitch has no captions to ask for
         _status(pid, "transcribing", "Getting YouTube's captions", 0)
         try:
             yt = subs.fetch_youtube(proj["source"]["url"])
@@ -172,8 +175,13 @@ def process(pid: str) -> None:
             source = yt["source"] if transcript else None
         except Exception as e:
             log.warning("caption fetch failed: %s", e)
-    speech_later = False
-    if transcript is None and meta["has_audio"] and fast:
+    speech_later = listen_first = False
+    listen = s.get("listen", "auto")
+    if transcript is None and meta["has_audio"] and listen == "off":
+        notes.append("Speech recognition was off, so clips were picked from the sound and picture, without captions.")
+    elif transcript is None and meta["has_audio"] and listen == "auto" and duration > LONG:
+        listen_first = True  # needs the loudness first: see step 3
+    elif transcript is None and meta["has_audio"] and fast:
         speech_later = bool(s.get("captions", True))
     elif transcript is None and meta["has_audio"]:
         try:
@@ -209,6 +217,10 @@ def process(pid: str) -> None:
         what += [f"{known['results']} clips you posted on YouTube"] if known["results_active"] else []
         notes.append(f"Clip picking used what it learned from {' and '.join(what)}.")
     mode, platform, focus = s.get("mode", "moments"), s.get("platform", "youtube"), s.get("focus", "streamer")
+    if listen_first:
+        transcript, source = _listen_to_best(pid, d, scan, sig, lo, hi, mode, focus, tuned, s, notes)
+        sig = analyze.build_signals(db, lo, transcript, scenes, heat or None)
+        _status(pid, "analyzing", "Finding the best moments", 0.8)
     if mode == "marathon":
         count = auto_marathon(duration) if int(s["clips"]) <= 0 else int(s["clips"])
         cap = analyze.MARATHON_MAX.get(platform, SHORTS_MAX)
@@ -282,30 +294,61 @@ def _make_parallel(pid: str, d: Path, proj: dict, s: dict, transcript: dict | No
             f.result()  # re-raise the first failure
 
 
+def _is_youtube(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "youtu.be" or host.endswith(("youtube.com", "youtube-nocookie.com"))
+
+
+def _listen_to_best(pid: str, d: Path, scan: Path, sig: dict, lo: float, hi: float, mode: str, focus: str,
+                    tuned: dict | None, s: dict, notes: list[str]):
+    """Long streams: find the promising stretches by sound and picture, then run speech recognition on those, so the
+    final pick knows what was said. Hearing every word of a 6-hour stream takes far longer and finds little more."""
+    width, budget = LISTEN.get(mode, LISTEN["moments"])
+    if mode == "moments":
+        width = max(width, float(s["max_len"]) * 1.6)
+        budget = max(budget, 3 * width * int(s["clips"]))  # about three candidates for each clip asked for
+    spans = analyze.listen_spans(sig, lo, hi, width, min(budget, hi - lo), focus, tuned)
+    transcript, source = _speech_spans(pid, d, scan, spans, s, notes, "Listening to the best parts",
+                                       "so clips were picked from the sound and picture only, and have no captions")
+    if transcript:
+        transcript["heard"] = spans
+        notes.append(f"Long video: listened to the {round(sum(b - a for a, b in spans) / 60)} most promising of its "
+                     f"{round((hi - lo) / 60)} minutes.")
+    return transcript, source
+
+
 def _speech_for(pid: str, d: Path, scan: Path, picks: list[dict], s: dict, notes: list[str]):
     """Fast mode: run speech recognition on each chosen clip (plus a little either side) instead of the whole
     video. Returns (transcript, source)."""
+    spans = sorted((max(0.0, p["start"] - 1.0), p["end"] + 1.0) for p in picks)
+    return _speech_spans(pid, d, scan, spans, s, notes, "Transcribing the clips", "so the clips have no captions")
+
+
+def _speech_spans(pid: str, d: Path, scan: Path, spans: list[tuple[float, float]], s: dict, notes: list[str],
+                  doing: str, result: str):
+    """Speech recognition on some stretches of the video. Returns (transcript, source)."""
     segs: list[dict] = []
     language = None
     try:
-        spans = sorted((max(0.0, p["start"] - 1.0), p["end"] + 1.0) for p in picks)
         total = sum(b - a for a, b in spans)
         done = 0.0
-        for a, b in spans:
+        for k, (a, b) in enumerate(spans, 1):
+            text = f"{doing} ({k} of {len(spans)})"
             audio = d / "speech.opus"
             extract_speech_audio(scan, audio, a, b)
             t = _speech(audio, s.get("accuracy", "fast"), store.MODELS, b - a, a,
-                        lambda p, done=done, w=b - a: _status(pid, "transcribing", "Transcribing the clips",
-                                                              (done + p * w) / max(total, 1e-6)),
-                        lambda m: _status(pid, "transcribing", m, None))
+                        lambda p, done=done, w=b - a, text=text: _status(pid, "transcribing", text,
+                                                                         (done + p * w) / max(total, 1e-6)),
+                        lambda m, k=k, text=text: _status(pid, "transcribing",
+                                                         m if k == 1 and m.startswith("Loading") else text))
             audio.unlink(missing_ok=True)
             segs += [g for g in (t or {}).get("segments") or [] if not segs or g["start"] >= segs[-1]["end"] - 0.01]
             language = language or (t or {}).get("language")
             done += b - a
     except Exception as e:
         log.warning("transcription failed: %s", e)
-        notes.append("No captions were found for this video and speech couldn't be transcribed, so the clips "
-                     "have no captions. Paste the video's transcript below to add captions. " + _short(e))
+        notes.append("No captions were found for this video and speech couldn't be transcribed, "
+                     f"{result}. Paste the video's transcript below to add captions. " + _short(e))
         return None, None
     return ({"segments": segs, "language": language}, "speech") if segs else (None, None)
 

@@ -8,7 +8,7 @@ const PF = $("#o-platform"), MODE = $("#o-mode");
 function settings() {
   return {
     clips: +val("#o-clips"), min_len: +val("#o-min"), max_len: +val("#o-max"), format: val("#o-format"),
-    layout: val("#o-layout"), captions: on("#o-captions"), caption_style: val("#o-style"), accuracy: val("#o-accuracy"),
+    layout: val("#o-layout"), captions: on("#o-captions"), caption_style: val("#o-style"), accuracy: val("#o-accuracy"), listen: val("#o-listen"),
     focus: val("#o-focus"), skip_intro: +val("#o-skip") || 0, headline: val("#o-headline"),
     headline_text: val("#o-headline-text") || null, zoom: on("#o-zoom"), cut_pauses: on("#o-cut"),
     range_start: val("#o-from") || null, range_end: val("#o-to") || null, fast: on("#o-fast"),
@@ -17,7 +17,7 @@ function settings() {
 }
 // The settings you used last time come back next time (not the headline text, the time range or the link).
 const REMEMBER = { "#o-clips": "clips", "#o-min": "min_len", "#o-max": "max_len", "#o-format": "format", "#o-layout": "layout",
-  "#o-style": "caption_style", "#o-accuracy": "accuracy", "#o-focus": "focus", "#o-skip": "skip_intro", "#o-headline": "headline",
+  "#o-style": "caption_style", "#o-accuracy": "accuracy", "#o-listen": "listen", "#o-focus": "focus", "#o-skip": "skip_intro", "#o-headline": "headline",
   "#o-parts": "parts", "#o-partlen": "part_len" };
 const REMEMBER_CHECK = { "#o-captions": "captions", "#o-zoom": "zoom", "#o-cut": "cut_pauses" };
 const DEFAULTS = {};
@@ -49,7 +49,7 @@ const MODE_HINT = {
 };
 /* Everything that depends on the chosen options is worked out in one place. */
 function sync() {
-  if (!fastTouched) $("#o-fast").checked = inputs().length > 1 && !chosen;  // several links: fast download on, unless you've chosen
+  if (!fastTouched) $("#o-fast").checked = !chosen && (inputs().length > 1 || inputs().some((i) => identify(i.value)?.site === "twitch"));  // several links, or a Twitch VOD (often 10 GB and more): fast download on, unless you've chosen
   const pf = segValue(PF), mode = segValue(MODE), max = $("#o-max");
   show($("#series-opts"), mode === "series");
   $("#marathon-len").textContent = pf === "tiktok" ? "1–4 min" : "1–3 min";
@@ -65,6 +65,7 @@ function sync() {
   bits.push(s.format === "vertical" ? "Vertical" : "Original shape");
   if (s.range_start || s.range_end) bits.push(`only ${s.range_start || "start"}–${s.range_end || "end"}`);
   if (s.fast) bits.push("Fast download");
+  if (s.listen !== "auto") bits.push(s.listen === "off" ? "No listening" : "Every word");
   $("#more-sum").textContent = bits.join(" · ");
   links(); monitor();
 }
@@ -94,7 +95,7 @@ function addLink(value = "") {
   row.className = "url-row"; row.dataset.key = "-";
   row.innerHTML = `<span class="site">${icon("link")}</span><input ${first ? 'id="url"' : ""} type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-label="${first ? "Video link" : "Another video link"}" placeholder="${first ? "Paste a YouTube or Twitch link" : "Another YouTube or Twitch link"}"><span class="site-name"></span>${first ? "" : `<button type="button" class="btn quiet icon" aria-label="Remove this link">${icon("x")}</button>`}`;
   const input = $("input", row); input.value = value;
-  input.addEventListener("input", () => { links(); monitor(); });
+  input.addEventListener("input", sync);
   input.addEventListener("paste", pasteMany);
   $("button", row)?.addEventListener("click", () => { row.remove(); sync(); inputs().at(-1).focus(); });
   $("#urls").append(row);

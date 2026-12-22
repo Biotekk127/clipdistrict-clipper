@@ -73,9 +73,15 @@ The YouTube part alone takes seconds and uses a stand-in for Google (`tests/fake
 .venv/bin/python -m pytest tests/test_youtube.py -q
 ```
 
+## Twitch and long videos (2026-12-22)
+- Cause 1: speech recognition got the whole sound at once, about 3.4 GB of memory per hour, so Docker killed the app.
+  `transcribe.py` now works in 5-minute pieces cut at quiet moments.
+- Cause 2: FFmpeg can't jump to a time in Twitch's newer fMP4 videos and saved empty files. `download._twitch_part`
+  gets the playlist pieces itself.
+- `listen` setting: `auto` (over 40 min without captions: only the promising stretches, `analyze.listen_spans`), `all`, `off`.
+- Fast download turns on by itself for Twitch links.
+
 ## State on 2026-12-22
-- All 70 tests pass. Browser runs cover submit, upload, review, long-clip edit, Top list, library, settings, sign-in, and the
-  whole YouTube flow against the stand-in. The local Docker image builds and runs.
-- **Not tested, needs a normal internet connection:** real YouTube and Twitch downloads, speech recognition, and a real
-  Google sign-in with a real channel.
+- All 82 tests pass. A real 91-minute Twitch VOD made 4 captioned clips in 4.5 minutes, 0.7 GB of memory at peak.
+- **Not tested here:** downloading a whole Twitch VOD with Fast download off, and real YouTube downloads.
 - Ideas for later: posting to YouTube from the app (needs upload permission and Google's review), results from TikTok.

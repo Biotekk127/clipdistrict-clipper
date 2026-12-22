@@ -186,8 +186,11 @@ signals your liked clips have in common, less on the ones in clips you didn't li
 the numbered list down the side filling in as it goes, a big "#3" pop-up for each moment, and captions. Choose a
 countdown (best one last) or #1 first, and how many seconds each moment gets.
 
-**Long Twitch VODs:** fill in "Only use part of the video" (for example 1:00:00 to 2:30:00). Only that part is
-downloaded and scanned, which is much faster.
+**Twitch VODs and other long videos without captions:** Twitch has no captions to download, so the app listens itself.
+Over 40 minutes, it first finds the promising stretches from the sound and picture, runs speech recognition on those
+(about 30 minutes' worth), and then picks clips knowing what was said. Change this under More settings → **Listen to**:
+*Every word* hears the whole video, *Nothing* makes clips without captions. Fast download turns on by itself for Twitch
+links. To use one part of a stream, fill in "Only use from … to" (for example 1:00:00 to 2:30:00).
 
 ## How it picks clips
 

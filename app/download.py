@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import os
+import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
+
+from app.media import MediaError, probe, run, FFMPEG
 
 # Links are limited to the sites the app is made for. On a server this also stops the downloader from being
 # pointed at internal addresses. LINK_HOSTS adds sites (comma-separated); ALLOW_ANY_LINK=1 lifts the limit.
@@ -55,6 +59,61 @@ def friendly(msg: str) -> str:
 VIDEO_FORMAT = ("bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/"
                 "b[height<=1080]/bv*+ba/b")
 AUDIO_FORMAT = "ba[acodec^=mp4a]/ba/b"
+EXACT_CUT = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]
+
+
+def segments(playlist: str, base: str, start: float, end: float) -> tuple[list[str], float]:
+    """The files of an HLS playlist that cover start..end, and the time the first of them starts at."""
+    out, first, t, length, head, sent = [], 0.0, 0.0, 0.0, None, None
+    for line in (l.strip() for l in playlist.splitlines()):
+        if line.startswith("#EXT-X-MAP:"):  # newer videos: a header file that the parts can't be read without
+            m = re.search(r'URI="([^"]+)"', line)
+            head = urljoin(base, m.group(1)) if m else None
+        elif line.startswith("#EXTINF:"):
+            length = float(line[8:].split(",")[0])
+        elif line and not line.startswith("#"):
+            if t + length > start and t < end:
+                if not out:
+                    first = t
+                if head and head != sent:
+                    out.append(head)
+                    sent = head
+                out.append(urljoin(base, line))
+            t += length
+    return out, first
+
+
+def _twitch_part(ydl, info: dict, out: Path, start: float, end: float, exact_cut: bool,
+                 on_progress: Callable[[float | None], None] | None) -> None:
+    """Part of a Twitch VOD. FFmpeg can't jump to a time in Twitch's newer (fMP4) videos: it reads all the rest of
+    the stream and saves an empty file. So get the 10-second pieces the part needs, join them, and cut that."""
+    def read(url: str) -> bytes:
+        try:
+            return ydl.urlopen(url).read()
+        except Exception:
+            if "-unmuted" not in url:
+                raise
+            return ydl.urlopen(url.replace("-unmuted", "-muted")).read()  # sound Twitch removed for copyright
+
+    urls, first = segments(read(info["url"]).decode("utf-8", "replace"), info["url"], start, end)
+    if not urls:
+        raise DownloadError("The part you chose is after the end of this video.")
+    raw = out.with_name(out.stem + ".raw")
+    try:
+        with raw.open("wb") as f, ThreadPoolExecutor(4) as pool:
+            for i in range(0, len(urls), 8):  # a few at a time, so hours of video never sit in memory
+                for piece in pool.map(read, urls[i:i + 8]):
+                    f.write(piece)
+                if on_progress:
+                    on_progress(min(1.0, (i + 8) / len(urls)))
+        length = ["-t", f"{end - start:.3f}"] if end != float("inf") else []
+        run([FFMPEG, "-nostdin", "-hide_banner", "-y", "-ss", f"{max(0.0, start - first):.3f}", "-i", str(raw), *length,
+             "-map", "0:v:0?", "-map", "0:a:0?", *(EXACT_CUT if exact_cut else ["-c", "copy"]), str(out)])
+        probe(out, need_video=False)  # an empty file must never pass as a clip
+    except MediaError as e:
+        raise DownloadError(f"Twitch sent this part of the video, but it couldn't be read. {e}") from e
+    finally:
+        raw.unlink(missing_ok=True)
 
 
 def _info(info: dict, url: str, path: Path) -> dict:
@@ -78,6 +137,9 @@ def _download(url: str, dest: Path, stem: str, fmt: str, on_progress: Callable[[
             done = d.get("downloaded_bytes")
             on_progress(min(1.0, done / total) if total and done else None)
 
+    twitch = section and (urlparse(url).hostname or "").lower().endswith("twitch.tv")
+    if twitch:
+        fmt = "ba/b" if fmt == AUDIO_FORMAT else "b[height<=1080]/b"
     opts = {
         "outtmpl": str(dest / f"{stem}.%(ext)s"), "format": fmt, "merge_output_format": "mp4",
         "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True,
@@ -88,8 +150,7 @@ def _download(url: str, dest: Path, stem: str, fmt: str, on_progress: Callable[[
         opts["download_ranges"] = download_range_func(None, [section])
         opts["force_keyframes_at_cuts"] = exact_cut
         if exact_cut:  # cut on the exact frame (a quick re-encode) so captions line up with the speech
-            opts["external_downloader_args"] = {"ffmpeg_o": ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "17",
-                                                             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]}
+            opts["external_downloader_args"] = {"ffmpeg_o": EXACT_CUT}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -97,6 +158,10 @@ def _download(url: str, dest: Path, stem: str, fmt: str, on_progress: Callable[[
                 raise DownloadError("That's a playlist or channel link. Paste the link of a single video.")
             if info.get("is_live"):
                 raise DownloadError("This is a live stream. Wait until it ends and the VOD is available.")
+            if twitch and str(info.get("protocol", "")).startswith("m3u8"):
+                out = dest / f"{stem}.{'m4a' if info.get('vcodec') == 'none' else 'mp4'}"
+                _twitch_part(ydl, info, out, *section, exact_cut, on_progress)
+                return _info(info, url, out)
             info = ydl.process_ie_result(info, download=True)
     except DownloadError:
         raise
