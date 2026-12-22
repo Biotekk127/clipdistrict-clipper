@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
@@ -15,11 +16,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import auth, cleanup, kit, learn, store, subs, worker
+from app import auth, cleanup, insights, kit, learn, store, subs, worker, youtube
 from app.download import DownloadError, validate_url
 from app.media import MediaError, probe, thumbnail
 
@@ -37,6 +38,7 @@ async def lifespan(_: FastAPI):
     store.init()
     worker.start()
     cleanup.start()
+    youtube.start()
     yield
 
 
@@ -73,7 +75,9 @@ async def guard(request: Request, call_next):
 
 
 # The sign-in screen's own logo and fonts load before you sign in. They are public files that ship with the app.
-OPEN_PATHS = {"/api/health", "/login", "/api/login", "/logo.svg", "/fonts/marcellus.woff2", "/fonts/jost.woff2"}
+# Google sends you back to /api/youtube/callback. Browsers leave the sign-in cookie out when another site sends you
+# somewhere, so that address is open; it only accepts the one-time code of a sign-in the owner just started.
+OPEN_PATHS = {"/api/health", "/login", "/api/login", "/logo.svg", "/fonts/geist.woff2", "/api/youtube/callback"}
 
 
 def _signed_in(request: Request) -> bool:
@@ -86,6 +90,10 @@ def _client_addr(request: Request) -> str:
     # Behind Caddy the real address is the last one Caddy added; directly, it's the connecting address.
     fwd = request.headers.get("x-forwarded-for", "")
     return fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else "unknown")
+
+
+def _https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
 
 class Login(BaseModel):
@@ -110,7 +118,7 @@ def login(body: Login, request: Request):
         auth.record_fail(addr)
         raise HTTPException(401, "Wrong password.")
     auth.clear_fails(addr)
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    secure = _https(request)
     r = JSONResponse({"ok": True})
     r.set_cookie(auth.COOKIE, auth.make_token(APP_PASSWORD), max_age=auth.SESSION_DAYS * 86400,
                  httponly=True, samesite="strict", secure=secure, path="/")
@@ -212,7 +220,8 @@ class ClipStyle(BaseModel):
     headline: str | None = Field(None, max_length=140)
     headline_style: Literal["none", "pop", "bar"] | None = None
     zoom: bool | None = None
-    cut_pauses: bool | None = None
+    cut_pauses: bool | Literal["gentle"] | None = None  # "gentle": long clips, only real dead air is cut
+    cold_open: bool | None = None                       # start with a short preview of the best moment
 
 
 class Adjust(BaseModel):
@@ -288,6 +297,10 @@ def _public(p: dict) -> dict:
         tr = _transcript_cached(p["id"])
         for c in p["clips"]:
             c["caption_text"] = " ".join(w["word"].strip() for w in worker.clip_words(tr, c))
+        posted = {v["clip"]["n"]: v for v in insights.videos() if v["clip"] and v["clip"]["project"] == p["id"]}
+        for c in p["clips"]:
+            if v := posted.get(c["n"]):
+                c["youtube"] = {k: v.get(k) for k in ("id", "views", "likes", "watched_pct", "times", "published")}
     return p
 
 
@@ -530,6 +543,110 @@ def reset_learning():
     return learn.summary()
 
 
+# ---- YouTube: how posted videos did (app/youtube.py, app/insights.py) ----
+
+YT_COOKIE = "cd_youtube"
+
+
+class GoogleClient(BaseModel):
+    id: str = Field(..., max_length=300)
+    secret: str = Field(..., max_length=300)
+
+
+class ClipLink(BaseModel):
+    key: str | None = Field(None, pattern=r"^[a-f0-9]{12}:\d{1,3}$")  # "<project>:<clip>", or None: not one of my clips
+
+
+def _redirect_uri(request: Request) -> str:
+    return f"{'https' if _https(request) else 'http'}://{request.headers.get('host', '')}/api/youtube/callback"
+
+
+@app.get("/api/youtube")
+def youtube_status(request: Request):
+    return {**youtube.status(), "redirect_uri": _redirect_uri(request)}
+
+
+@app.put("/api/youtube/client")
+def youtube_client(body: GoogleClient, request: Request):
+    if youtube.connected():
+        raise HTTPException(409, "Disconnect the channel first.")
+    try:
+        youtube.save_client(body.id, body.secret)
+    except youtube.YouTubeError as e:
+        raise HTTPException(400, str(e))
+    return youtube_status(request)
+
+
+@app.post("/api/youtube/connect")
+def youtube_connect(request: Request):
+    try:
+        url, state = youtube.start_sign_in(_redirect_uri(request))
+    except youtube.YouTubeError as e:
+        raise HTTPException(400, str(e))
+    r = JSONResponse({"url": url})
+    # Ties the sign-in to this browser: a link made by someone else can't connect their channel here.
+    r.set_cookie(YT_COOKIE, state, max_age=youtube.STATE_S, httponly=True, samesite="lax", secure=_https(request),
+                 path="/api/youtube")
+    return r
+
+
+@app.get("/api/youtube/callback")
+def youtube_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+    if not state or not hmac.compare_digest(state.encode(), request.cookies.get(YT_COOKIE, "").encode()):
+        raise HTTPException(400, "This sign-in wasn't started from this browser. Open the Performance page and try again.")
+    try:
+        if error or not code:
+            raise youtube.YouTubeError("You closed Google's window before allowing access."
+                                       if error == "access_denied" else f"Google said: {error[:100] or 'no code'}")
+        youtube.finish_sign_in(state, code)
+        threading.Thread(target=youtube.sync, daemon=True).start()
+    except youtube.YouTubeError as e:
+        youtube.set_error(str(e))
+    # A page that moves on by itself, not a redirect: then the browser sends the owner's sign-in cookie again.
+    r = HTMLResponse('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/#/performance">'
+                     '<title>ClipDistrict</title><body style="background:#090b10">', headers={"Cache-Control": "no-store"})
+    r.delete_cookie(YT_COOKIE, path="/api/youtube")
+    return r
+
+
+@app.post("/api/youtube/sync")
+def youtube_sync(request: Request):
+    if not youtube.connected():
+        raise HTTPException(409, "Connect your YouTube channel first.")
+    threading.Thread(target=youtube.sync, daemon=True).start()
+    return {**youtube_status(request), "syncing": True}
+
+
+@app.delete("/api/youtube")
+def youtube_disconnect(request: Request, forget_client: bool = False):
+    youtube.disconnect(forget_client)
+    return youtube_status(request)
+
+
+@app.get("/api/performance")
+def performance(tz: str = ""):
+    return insights.report(tz[:60])
+
+
+@app.get("/api/performance/{vid}")
+def performance_video(vid: str):
+    try:
+        return youtube.details(vid)
+    except KeyError:
+        raise HTTPException(404, "That video isn't in your channel's list.")
+    except youtube.YouTubeError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.put("/api/performance/{vid}/clip")
+def performance_link(vid: str, body: ClipLink):
+    try:
+        youtube.link(vid, body.key)
+    except KeyError:
+        raise HTTPException(404, "That video or clip isn't known any more.")
+    return {"ok": True}
+
+
 @app.get("/api/preview/headline.png")
 def headline_preview(text: str = "", style: Literal["pop", "bar"] = "pop"):
     """Exactly how a headline will look on the video."""
@@ -702,4 +819,13 @@ def _safe(title: str) -> str:
     return (keep[:60] or "clips").replace(" ", "_")
 
 
-app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+class FreshStatic(StaticFiles):
+    """The interface is split into modules, so browsers must check for changes (cheap: usually a 304). Otherwise an
+    update could mix old and new files."""
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", FreshStatic(directory=STATIC, html=True), name="static")

@@ -6,13 +6,17 @@ trending Shorts are, entirely on your own computer.**
 Paste a link (or upload a file) and the app downloads the video, works out what's being said, finds the moments worth
 watching, and renders 9:16 clips with word-by-word captions, headlines, punch-in zooms and ready-to-copy titles,
 descriptions and hashtags for YouTube Shorts, TikTok and Instagram Reels. It also builds "Top 5 / Top 10" ranking
-compilations. No cloud AI, no API keys, no accounts, no cost.
+compilations. No cloud AI, no accounts, no cost. Connect your YouTube channel if you like, and it learns from how your
+posted clips really did.
 
 ![Home screen with the headline preview](docs/home.png)
 
 | Ranked clips with post text | Per-clip caption editor | Top list compilation |
 |---|---|---|
 | ![Clips](docs/clips.png) | ![Editor](docs/editor.png) | ![Top list](docs/top-list.png) |
+
+![Performance page](docs/performance.png)
+<sub>The Performance page with made-up sample numbers.</sub>
 
 ![Caption, headline and ranking styles rendered by the app](docs/styles.png)
 <sub>Frames rendered by the app from its own synthetic test video: bold highlighted captions with a pop headline,
@@ -49,11 +53,13 @@ the meme-bar headline, and two Top-list compilations with the animated rank pop-
 - **🧹 Automatic clean-up:** downloaded full videos are removed a day after their clips are made (Adjust and Redo
   re-download just the piece they need). Whole videos go after 2 weeks, and a storage limit (20 GB by default) and
   a free-disk check run before every download. Videos being worked on are never touched. Every setting is under
-  **Storage** on the home page.
+  **Settings → Storage**.
 - **Top 5 / Top 10 maker:** combine clips or uploaded MP4s into one ranked video, with an animated numbered list,
   a "#3" pop-up per moment, and a countdown order.
 - **Learns your taste:** 👍/👎 on clips adjusts the scoring weights for future videos (transparent and local; stored
   as plain JSON).
+- **Performance page (optional):** connect your YouTube channel, read-only, to see how each video did against your own
+  usual, where viewers left, and what your best videos have in common. The clip picker learns from the results.
 - **Post text:** YouTube title and description (with a credit and a timestamped link to the source),
   TikTok and Instagram captions, built only from words actually said in the clip.
 
@@ -79,7 +85,7 @@ flowchart LR
 | Media | FFmpeg (filter graphs built from validated values only; no shell), yt-dlp, faster-whisper (int8 CPU) |
 | Analysis | NumPy signal processing, prefix-sum window scoring, simple interpretable feedback learning |
 | Graphics | libass captions with bundled OFL fonts; Pillow-drawn headlines, rank lists, badges and colour emoji |
-| Frontend | Dependency-free HTML/CSS/JS single page app |
+| Frontend | Dependency-free HTML/CSS and native ES modules, no build step (see `docs/REDESIGN_HANDOFF.md`) |
 | Packaging | One Docker image, Docker Compose, a one-command `start.sh`; bound to `127.0.0.1` only |
 | Tests | 30+ pytest tests on an original synthetic video: rendering checked with ffprobe and pixel diffs, API, path-traversal checks, caption alignment, compilation end to end |
 
@@ -101,8 +107,8 @@ stop **clipdistrict-clipper**.
 ### Owner password
 
 The first time you run `sh start.sh` it asks you to choose an owner password. After that, the app opens on a sign-in
-screen and nothing works until the password is entered (you stay signed in for 30 days; **Sign out** is at the top
-right). The password is saved only in the `.env` file on your computer, which is never uploaded to GitHub. To change
+screen and nothing works until the password is entered (you stay signed in for 30 days; **Sign out** is in
+Settings). The password is saved only in the `.env` file on your computer, which is never uploaded to GitHub. To change
 it, edit `APP_PASSWORD` in `.env` and run `sh start.sh` again; that signs every browser out.
 
 ### Run it on a server (HTTPS)
@@ -116,16 +122,16 @@ Clean-install walkthrough: [docs/BUYER_INSTALLATION_GUIDE.md](docs/BUYER_INSTALL
 
 1. Paste a link (or switch to **Upload file**) and click **Get clips**.
 2. Wait. It downloads the video, listens to the speech, finds the best moments, and makes the clips.
-3. Watch, **Download** the ones you like, or **Download all**. **Adjust** nudges a clip's start/end and remakes it.
+3. Watch, **Download** the ones you like, or **Download all**. **Trim** moves a clip's start/end and remakes it.
 
 Your clips are also saved in the `data/projects` folder next to this file.
 
-**Several links at once:** click **+ Add another link** (up to 5), or paste a list of links into the box and each
+**Several links at once:** click **Add a link** (up to 5), or paste a list of links into the box and each
 one gets its own box. You go to one page that shows every video's progress and clips, with **Download all clips**.
-Each link gets its 3 best clips (pick a different number under Options → How many clips). Two videos are worked on
+Each link gets its 3 best clips (pick a different number under More settings → How many clips). Two videos are worked on
 at a time.
 
-**Made for / Clip type** (above the headline box) set the platform and the kind of clips. Every clip type works
+**Clip type** and the YouTube Shorts / TikTok switch set the platform and the kind of clips. Every clip type works
 with one link, an upload, several links and Fast mode. With several links, Auto gives 3 clips per link for best
 moments, 1 marathon clip per link, or one Part series per link. Part series options: number of parts (Auto picks 3–5)
 and part length (Short 45–75 s, Normal 60–90 s, Long 90–150 s).
@@ -138,14 +144,14 @@ and series parts add "(Part 2)" and where to find the next part.
 long videos:
 - It downloads only the sound (about 1/20th the size of the video) to find the best moments.
 - It skips the scene-change scan, which reads the whole video.
-- Then it downloads only each clip's few seconds of video, plus 4 seconds either side so **Adjust** still works.
+- Then it downloads only each clip's few seconds of video, plus 4 seconds either side so **Trim** still works.
 - It makes several clips at the same time.
 - When the video has no YouTube captions, speech recognition runs on the chosen clips only.
 
 The trade-off: clips are chosen without on-screen scene changes, and without the speech in parts that weren't
 picked. For streamer reactions that rarely matters.
 
-**Options** (under the link box):
+**More settings** (under the captions):
 - **What to look for:** *Streamer moments* (default; the streamer reacting, talking, laughing) or *Big game action*.
 - **Skip the intro:** never clip the first 30 seconds (change the number, or 0 to turn it off).
 - Number of clips (Auto is about one per 4–5 minutes), shortest/longest length, vertical or original shape,
@@ -155,12 +161,12 @@ picked. For streamer reactions that rarely matters.
 **Caption styles:** word lights up yellow, word lights up green, TikTok pop (one big word at a time), streamer clip
 (big condensed white, like "RIGHT?"), yellow cartoon text, clean subtitles, white text on a dark box.
 
-**Captions & look** (button on each clip): change the headline (put \*stars\* around words to make them yellow,
+**Text & look** (tab beside each clip): change the headline (put \*stars\* around words to make them yellow,
 or click one of the suggested headlines), the headline look (big colourful title or meme bar), the caption style,
 zooms and pause cutting, and **fix the caption words** if the speech recognition misheard something. The timing
-of the real speech is kept. Then **Save & remake clip**.
+of the real speech is kept. Then **Save and remake clip**.
 
-**Post text:** under each clip: YouTube title, YouTube description (with a credit and a link to the exact moment
+**Post text** (tab beside each clip): YouTube title, YouTube description (with a credit and a link to the exact moment
 in the original), TikTok and Instagram captions. **Another idea** gives a different version; edit, then **Copy**.
 Only words actually said in the clip are quoted; nothing is made up.
 
@@ -168,7 +174,14 @@ Only words actually said in the clip are quoted; nothing is made up.
 signals your liked clips have in common, less on the ones in clips you didn't like). Ratings are stored in
 `data/feedback.json`; delete it to start over.
 
-**🏆 Top 5 / Top 10:** click **+ Top list** on clips (or upload videos on the Top list page), put them in order
+**Performance:** open the Performance page and follow its four steps once (a free Google Cloud project of your own; about
+10 minutes). The app can only read: it can't post, change or delete anything on YouTube. It then updates every 6 hours.
+- Each video is compared with up to 20 others of its kind posted around the same time, so 2.0× means twice your usual.
+- Posted clips are matched by length and title. When it isn't sure, it asks: look for "Is this your clip?".
+- From 5 matched clips with results, the clip picker leans towards what did well. More results, more influence.
+- Everything stays in `data/youtube/`. **Disconnect** cancels the sign-in and deletes it.
+
+**🏆 Top 5 / Top 10:** add clips on the Top lists page, select them on a video's page, or upload videos, put them in order
 (#1 = best), give each a short label, and click **Make my Top list**. You get one video with the title at the top,
 the numbered list down the side filling in as it goes, a big "#3" pop-up for each moment, and captions. Choose a
 countdown (best one last) or #1 first, and how many seconds each moment gets.
@@ -246,5 +259,5 @@ members-only restrictions.
 ## License
 
 Code: MIT (see `LICENSE`). Bundled fonts (Anton, Luckiest Guy, Montserrat) are under the SIL Open Font License; see
-`app/fonts/`. The page fonts (Marcellus, Jost) are also under the SIL Open Font License; see `app/static/fonts/`. The 3D emoji in `app/emoji3d/` are Microsoft's Fluent Emoji (MIT); `tools/fetch_emoji3d.py` shows how
+`app/fonts/`. The page fonts (Geist, Geist Mono) are also under the SIL Open Font License; see `app/static/fonts/`. Interface icons are from Lucide (ISC). The 3D emoji in `app/emoji3d/` are Microsoft's Fluent Emoji (MIT); `tools/fetch_emoji3d.py` shows how
 the set was made. Emoji not in the set fall back to Noto Color Emoji.

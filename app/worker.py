@@ -204,7 +204,10 @@ def process(pid: str) -> None:
     from app import learn
     tuned = learn.tune()
     if tuned:
-        notes.append(f"Clip picking used what it learned from your {learn.summary()['ratings']} ratings.")
+        known = learn.summary()
+        what = [f"your {known['ratings']} ratings"] if known["active"] else []
+        what += [f"{known['results']} clips you posted on YouTube"] if known["results_active"] else []
+        notes.append(f"Clip picking used what it learned from {' and '.join(what)}.")
     mode, platform, focus = s.get("mode", "moments"), s.get("platform", "youtube"), s.get("focus", "streamer")
     if mode == "marathon":
         count = auto_marathon(duration) if int(s["clips"]) <= 0 else int(s["clips"])

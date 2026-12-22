@@ -1108,11 +1108,11 @@ def test_owner_sign_in_screen(monkeypatch, tmp_path):
         page = c.get("/login")
         assert page.status_code == 200 and "Owner sign-in" in page.text
         assert "Owner-Pass" not in page.text                     # the password is never sent to the browser
-        assert c.get("/style.css", follow_redirects=False).status_code == 303
-        assert c.get("/app.js", follow_redirects=False).status_code == 303
+        assert c.get("/css/app.css", follow_redirects=False).status_code == 303
+        assert c.get("/js/main.js", follow_redirects=False).status_code == 303
         # Only the sign-in screen's own logo and fonts load before signing in.
-        assert c.get("/logo.svg").status_code == 200 and c.get("/fonts/jost.woff2").status_code == 200
-        assert c.get("/fonts/Jost-OFL.txt", follow_redirects=False).status_code == 303
+        assert c.get("/logo.svg").status_code == 200 and c.get("/fonts/geist.woff2").status_code == 200
+        assert c.get("/fonts/Geist-OFL.txt", follow_redirects=False).status_code == 303
         assert c.get("/api/projects").status_code == 401
         assert c.post("/api/login", json={"password": "wrong"}).status_code == 401
         r = c.post("/api/login", json={"password": "Owner-Pass!9"})
@@ -1150,3 +1150,42 @@ def test_no_password_means_no_sign_in(monkeypatch):
         assert c.get("/api/projects").status_code == 200
         assert c.get("/login", follow_redirects=False).headers["location"] == "/"
         assert c.get("/api/session").json() == {"locked": False}
+
+
+def test_editor_can_save_a_long_clip(sample, monkeypatch):
+    """The editor sends cold_open and cut_pauses="gentle" for long clips. Both must reach the renderer."""
+    from fastapi.testclient import TestClient
+
+    from app import main
+    monkeypatch.setattr(main, "APP_PASSWORD", "")
+    sent = {}
+    monkeypatch.setattr(main.worker, "submit", lambda kind, pid, **kw: sent.update(kw))
+    with TestClient(main.app) as c:
+        pid = make_project(sample[0], mode="marathon")
+        store.update(pid, status="done", clips=[{"n": 1, "start": 0.0, "end": 45.0, "score": 80, "duration": 45.0}])
+        r = c.post(f"/api/projects/{pid}/clips/1/adjust", json={"style": {"cut_pauses": "gentle", "cold_open": False}})
+        assert r.status_code == 200, r.text
+    assert sent["style"] == {"cut_pauses": "gentle", "cold_open": False}
+
+
+def test_interface_files_are_complete_and_never_go_stale(monkeypatch):
+    import re
+
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.render import STYLES
+    monkeypatch.setattr(main, "APP_PASSWORD", "")
+    with TestClient(main.app) as c:
+        page = c.get("/")
+        assert page.headers["cache-control"] == "no-cache"
+        for path in re.findall(r'(?:src|href)="(/[^"]+)"', page.text):
+            assert c.get(path).status_code == 200, path
+        js = {f.name: f.read_text() for f in (main.STATIC / "js").glob("*.js")}
+        for name, text in js.items():
+            for dep in re.findall(r'from "\./([\w.]+)"', text):
+                assert dep in js, f"{name} imports {dep}"
+            for icon in re.findall(r'icon\("([\w-]+)"\)', text):
+                assert f'id="i-{icon}"' in page.text, f"{name} uses the icon {icon}"
+        for style in STYLES:  # every caption style has a picture in the picker
+            assert c.get(f"/img/captions/{style}.webp").status_code == 200

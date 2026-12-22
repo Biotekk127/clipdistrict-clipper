@@ -1,415 +1,417 @@
 <!doctype html>
-<html lang="en" data-palette="sapphire">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0a0c11">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090b10">
 <title>ClipDistrict</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
-<link rel="preload" href="/fonts/jost.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/style.css">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/system.css">
+<link rel="stylesheet" href="/css/app.css">
+<script type="module" src="/js/main.js"></script>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <mask id="cd-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-      <rect width="64" height="64" fill="#fff"/><path d="M31.2 16 L34.4 48" stroke="#000" stroke-width="2.4"/>
-    </mask>
-    <symbol id="cd-mark" viewBox="0 0 64 64">
-      <path fill="none" stroke="var(--gold)" stroke-width="3" stroke-linejoin="miter" d="M17 7H47V11H52V16H57V48H52V53H47V57H17V53H12V48H7V16H12V11H17Z"/>
-      <path fill="var(--text)" mask="url(#cd-cut)" d="M24.5 20.5 L44.5 32 L24.5 43.5Z"/>
-    </symbol>
-  </defs>
-</svg>
+<!-- Icons: Lucide (ISC licence), inlined so nothing loads from another site. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="cd-mark" viewBox="0 0 32 32">
+    <path fill="var(--text)" d="M6 4.6v22.8l7.2-4.3 3-18.1L10 1.9A2.7 2.7 0 0 0 6 4.6Z" transform="translate(0 1)"/>
+    <path fill="var(--accent)" d="m19.4 7.4-2.5 15.1 10-5.9a2.7 2.7 0 0 0 0-4.7Z" transform="translate(0 1.6)"/>
+  </symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3" /> <path d="M8.12 8.12 12 12" /> <path d="M20 4 8.12 15.88" /> <circle cx="6" cy="18" r="3" /> <path d="M14.8 14.8 20 20" /></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="m16 6 4 14" /> <path d="M12 6v14" /> <path d="M8 8v12" /> <path d="M4 4v16" /></symbol>
+  <symbol id="i-list-ordered" viewBox="0 0 24 24"><path d="M11 5h10" /> <path d="M11 12h10" /> <path d="M11 19h10" /> <path d="M4 4h1v5" /> <path d="M4 9h2" /> <path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02" /></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13" /> <path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11" /> <path d="m9 15 6-6" /></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+  <symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /> <circle cx="19" cy="12" r="1" /> <circle cx="5" cy="12" r="1" /></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol>
+  <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol>
+  <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z" /> <path d="m16.5 14.5 5-5" /> <path d="m16.5 9.5 5 5" /></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3" /> <path d="M21 8V5a2 2 0 0 0-2-2h-3" /> <path d="M3 16v3a2 2 0 0 0 2 2h3" /> <path d="M16 21h3a2 2 0 0 0 2-2v-3" /></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol>
+  <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+  <symbol id="i-chart-line" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="m19 9-5 5-4-4-3 3" /></symbol>
+  <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
+  <symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol>
+  <symbol id="i-thumbs-up" viewBox="0 0 24 24"><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88" /> <path d="M7 10v12" /></symbol>
+  <symbol id="i-thumbs-down" viewBox="0 0 24 24"><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88" /> <path d="M17 14V2" /></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></symbol>
+  <symbol id="i-grip-vertical" viewBox="0 0 24 24"><circle cx="9" cy="12" r="1" /> <circle cx="9" cy="5" r="1" /> <circle cx="9" cy="19" r="1" /> <circle cx="15" cy="12" r="1" /> <circle cx="15" cy="5" r="1" /> <circle cx="15" cy="19" r="1" /></symbol>
+  <symbol id="i-layout-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" /></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /> <path d="M12 22V12" /> <polyline points="3.29 7 12 12 20.71 7" /> <path d="m7.5 4.27 9 5.15" /></symbol>
+  <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></symbol>
+  <symbol id="i-captions" viewBox="0 0 24 24"><rect width="18" height="14" x="3" y="5" rx="2" ry="2" /> <path d="M7 15h4m4 0h2M7 11h2m4 0h4" /></symbol>
+  <symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M7 3v18" /> <path d="M3 7.5h4" /> <path d="M3 12h18" /> <path d="M3 16.5h4" /> <path d="M17 3v18" /> <path d="M17 7.5h4" /> <path d="M17 16.5h4" /></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2" /> <path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2" /> <path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3" /> <path d="M4 22h16" /> <path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" /> <path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3" /></symbol>
+  <symbol id="i-youtube" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></symbol>
+  <symbol id="i-twitch" viewBox="0 0 24 24"><path d="M5 3h15v10l-4 4h-4l-3 3v-3H5zM11 7.5v4M15.5 7.5v4"/></symbol>
+</defs></svg>
 
-<header class="top">
-  <a href="#/" class="brand" aria-label="ClipDistrict, new clips">
-    <svg class="mark" aria-hidden="true"><use href="#cd-mark"/></svg>
-    <span class="word">ClipDistrict</span><span class="sub">Clipper</span>
-  </a>
+<a class="skip" href="#main">Skip to content</a>
+
+<aside class="side">
+  <a href="#/" class="brand" aria-label="ClipDistrict, new clips"><svg class="mark" aria-hidden="true"><use href="#cd-mark"/></svg><span class="word">ClipDistrict</span></a>
   <nav class="nav" aria-label="Main">
-    <a href="#/" data-nav="new"><span class="ni" aria-hidden="true">＋</span>New clips</a>
-    <a href="#/videos" data-nav="videos"><span class="ni" aria-hidden="true">▤</span>My videos</a>
-    <a href="#/top" data-nav="top"><span class="ni" aria-hidden="true">≡</span>Top lists <span class="count" id="tray-count"></span></a>
-    <a href="#/settings" data-nav="settings"><span class="ni" aria-hidden="true">⚙</span>Settings</a>
+    <a href="#/" data-nav="new"><svg class="i"><use href="#i-scissors"/></svg><span>New clips</span></a>
+    <a href="#/videos" data-nav="videos"><svg class="i"><use href="#i-library"/></svg><span>My videos</span></a>
+    <a href="#/top" data-nav="top"><svg class="i"><use href="#i-list-ordered"/></svg><span>Top lists</span><b class="count" id="tray-count"></b></a>
+    <a href="#/performance" data-nav="performance"><svg class="i"><use href="#i-chart-line"/></svg><span>Performance</span></a>
+    <a href="#/settings" data-nav="settings"><svg class="i"><use href="#i-settings"/></svg><span>Settings</span></a>
   </nav>
+  <div class="side-work hidden" id="side-work"><h2>In progress</h2><div id="side-jobs"></div></div>
+  <a class="side-disk" href="#/settings" id="side-disk" aria-label="Storage settings"></a>
+</aside>
+
+<header class="topbar">
+  <a href="#/" class="brand small-brand" aria-label="ClipDistrict, new clips"><svg class="mark" aria-hidden="true"><use href="#cd-mark"/></svg><span class="word">ClipDistrict</span></a>
+  <button class="finder" id="open-palette" type="button"><svg class="i"><use href="#i-search"/></svg><span>Search videos or paste a link</span><kbd data-mod="K"></kbd></button>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <!-- New clips -->
-  <section id="home">
-    <form class="hero" id="link-form" novalidate>
-      <p class="eyebrow">Shorts · TikTok · Reels</p>
-      <h1>Get the best clips from any video</h1>
-      <p class="lede">Paste a YouTube or Twitch link, or drop a video file anywhere on this page.</p>
+  <section id="home" class="page">
+    <div class="phead">
+      <div><h1>Turn a long video into short clips</h1><p class="meta" id="home-line">&nbsp;</p></div>
+    </div>
 
-      <div class="inbox" id="inbox">
-        <div id="urls">
-          <div class="url-row">
-            <input id="url" class="url" type="url" inputmode="url" autocomplete="off" aria-label="Video link"
-                   placeholder="Paste a YouTube or Twitch link">
+    <form class="studio" id="link-form" novalidate>
+      <div class="compose">
+        <fieldset class="block source" id="source">
+          <legend>Source</legend>
+          <div class="urls" id="urls"></div>
+          <div class="file-chip hidden" id="file-chip">
+            <span class="fc-thumb"><svg class="i"><use href="#i-film"/></svg></span>
+            <span class="fc-text"><b id="file-name"></b><span id="file-info"></span></span>
+            <button type="button" class="btn quiet icon" id="file-clear" aria-label="Remove this file"><svg class="i"><use href="#i-x"/></svg></button>
           </div>
-        </div>
-        <div class="file-chip hidden" id="file-chip">
-          <span class="fc-name" id="file-name"></span>
-          <button type="button" class="link-btn" id="file-clear">Remove</button>
-        </div>
-        <div class="inbox-foot">
-          <button type="button" class="link-btn" id="add-link">+ Add another link <span class="dim">(up to 5)</span></button>
-          <label class="link-btn" for="file">or choose a video file</label>
-          <input id="file" type="file" accept="video/*,.mkv,.flv,.ts" hidden>
-        </div>
-      </div>
-      <p class="hint hidden" id="batch-hint"></p>
+          <div class="source-foot">
+            <button type="button" class="btn small" id="add-link"><svg class="i"><use href="#i-plus"/></svg>Add a link</button>
+            <label class="btn small" for="file" id="file-btn"><svg class="i"><use href="#i-upload"/></svg>Upload file</label>
+            <input id="file" type="file" accept="video/*,.mkv,.flv,.ts" class="vh">
+            <span class="hint" id="source-hint">Up to 5 links, or drop a video anywhere on this page.</span>
+          </div>
+        </fieldset>
 
-      <div class="modes">
-        <div class="mode-row"><span class="mode-name" id="pf-label">Made for</span>
-          <div class="seg" id="o-platform" role="radiogroup" aria-labelledby="pf-label">
-            <button type="button" data-v="youtube" class="on" role="radio" aria-checked="true">YouTube Shorts</button>
-            <button type="button" data-v="tiktok" role="radio" aria-checked="false">TikTok</button>
-          </div></div>
-        <div class="mode-row"><span class="mode-name" id="mode-label">Clip type</span>
-          <div class="seg" id="o-mode" role="radiogroup" aria-labelledby="mode-label">
-            <button type="button" data-v="moments" class="on" role="radio" aria-checked="true">Best moments</button>
-            <button type="button" data-v="marathon" role="radio" aria-checked="false">Long clips <span class="dim" id="marathon-len">1–3 min</span></button>
-            <button type="button" data-v="series" role="radio" aria-checked="false">Part series</button>
-          </div></div>
-        <div class="mode-row hidden" id="series-opts"><span class="mode-name"></span>
-          <label class="inline">Parts <select id="o-parts"><option value="0">Auto (3–5)</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
-          <label class="inline">Each part <select id="o-partlen"><option value="short">Short (45–75 s)</option><option value="normal" selected>Normal (60–90 s)</option><option value="long">Long (90–150 s)</option></select></label>
+        <div class="block">
+          <div class="block-head"><span class="label" id="mode-label">Clip type</span>
+            <div class="seg" id="o-platform" role="radiogroup" aria-label="Made for">
+              <button type="button" data-v="youtube" class="on" role="radio" aria-checked="true">YouTube Shorts</button>
+              <button type="button" data-v="tiktok" role="radio" aria-checked="false">TikTok</button>
+            </div></div>
+          <div class="kinds" id="o-mode" role="radiogroup" aria-labelledby="mode-label">
+            <button type="button" data-v="moments" class="on" role="radio" aria-checked="true"><span class="glyph g-moments" aria-hidden="true"><i></i><i></i><i></i></span><b>Best moments</b><span>Short clips, ranked best first</span></button>
+            <button type="button" data-v="marathon" role="radio" aria-checked="false"><span class="glyph g-marathon" aria-hidden="true"><i></i></span><b>Long clips</b><span><span id="marathon-len">1–3 min</span> stretches that hold up</span></button>
+            <button type="button" data-v="series" role="radio" aria-checked="false"><span class="glyph g-series" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>Part series</b><span>One stretch, cut into parts</span></button>
+          </div>
+          <div class="row hidden" id="series-opts">
+            <label class="inline">Parts <select id="o-parts"><option value="0">Auto (3–5)</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+            <label class="inline">Each part <select id="o-partlen"><option value="short">Short (45–75 s)</option><option value="normal" selected>Normal (60–90 s)</option><option value="long">Long (90–150 s)</option></select></label>
+          </div>
+          <p class="hint" id="mode-hint"></p>
         </div>
-        <p class="hint" id="mode-hint"></p>
-      </div>
 
-      <details class="fold" id="headline-fold">
-        <summary><span>Headline on the video</span> <span class="dim" id="hb-sum">optional</span></summary>
-        <div class="headline-box">
-          <div class="hb-fields">
-            <label>Text <span class="dim">(*stars* highlight words · emoji work)</span>
-              <input id="o-headline-text" maxlength="140" placeholder="e.g. Streamer *loses it* at this video 😭">
-            </label>
+        <div class="block">
+          <div class="block-head"><span class="label">Captions</span>
+            <label class="switch"><input type="checkbox" id="o-captions" checked><span>Burn in captions</span></label></div>
+          <select id="o-style" aria-label="Caption style" data-picker><option value="highlight">Bold, word lights up yellow</option><option value="green">Bold, word lights up green</option><option value="pop">TikTok pop (one big word at a time)</option><option value="streamer">Streamer clip (big condensed white)</option><option value="yellow">Yellow cartoon text</option><option value="clean">Clean subtitles</option><option value="box">White text on dark box</option></select>
+          <div class="headline-row">
+            <label class="grow">Headline on the video
+              <input id="o-headline-text" maxlength="140" placeholder="Leave empty and one is written for each clip"></label>
             <label>Look
-              <select id="o-headline"><option value="pop">Big colourful title</option><option value="bar">Meme bar (black on white)</option><option value="none">No headline</option></select>
-            </label>
-            <p class="hint">Leave it empty and one is written for each clip. You can change it per clip later with <b>Edit</b>.</p>
+              <select id="o-headline"><option value="pop">Big colourful title</option><option value="bar">Meme bar (black on white)</option><option value="none">No headline</option></select></label>
           </div>
-          <div class="hb-preview hidden" id="hb-preview"><img id="hb-img" alt="Headline preview"></div>
+          <p class="hint">Put *stars* around words to highlight them. Emoji work too.</p>
         </div>
-      </details>
 
-      <details class="fold" id="more">
-        <summary><span>More settings</span> <span class="dim" id="more-sum"></span></summary>
-        <div class="groups">
-          <fieldset><legend>Length</legend>
-            <label>How many clips
-              <select id="o-clips"><option value="0">Auto (about 1 per 4–5 min)</option>
-                <option>3</option><option>5</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select></label>
-            <div class="two">
-              <label>Shortest (seconds)<input id="o-min" type="number" min="5" max="180" value="15"></label>
-              <label>Longest (seconds)<input id="o-max" type="number" min="10" max="300" value="60"></label>
-            </div>
-            <label>Skip the intro (seconds)<input id="o-skip" type="number" min="0" max="900" value="30"></label>
-            <div class="two">
-              <label>Only use from<input id="o-from" placeholder="e.g. 1:00:00"></label>
-              <label>to<input id="o-to" placeholder="e.g. 2:30:00"></label>
-            </div>
-            <p class="hint">For long Twitch VODs, picking a part is much faster: only that part is downloaded.</p>
-          </fieldset>
-          <fieldset><legend>Look</legend>
-            <label>Shape
-              <select id="o-format"><option value="vertical">Vertical 9:16 (Shorts, TikTok, Reels)</option><option value="original">Original shape</option></select></label>
-            <label id="o-layout-l">Vertical framing
-              <select id="o-layout"><option value="fit">Whole picture, blurred sides</option><option value="fill">Zoom to fill (crops the sides)</option></select></label>
-            <label>Caption style
-              <select id="o-style">
-                <option value="highlight">Bold, word lights up yellow</option>
-                <option value="green">Bold, word lights up green</option>
-                <option value="pop">TikTok pop (one big word at a time)</option>
-                <option value="streamer">Streamer clip (big condensed white)</option>
-                <option value="yellow">Yellow cartoon text</option>
-                <option value="clean">Clean subtitles</option>
-                <option value="box">White text on dark box</option>
-              </select></label>
-            <label class="check"><input type="checkbox" id="o-captions" checked> Captions</label>
-            <label class="check"><input type="checkbox" id="o-zoom" checked> Zoom in on big reactions</label>
-            <label class="check"><input type="checkbox" id="o-cut"> <span>Cut long pauses <span class="dim">(needs speech)</span></span></label>
-          </fieldset>
-          <fieldset><legend>Advanced</legend>
-            <label>What to look for
-              <select id="o-focus"><option value="streamer">The streamer's reactions</option><option value="action">Big game action</option></select></label>
-            <label>Speech recognition
-              <select id="o-accuracy"><option value="fast">Fast</option><option value="accurate">More accurate (slower)</option></select></label>
-            <label class="check"><input type="checkbox" id="o-fast"> <span>Fast download <span class="dim">(links only: downloads just the sound, then the seconds each clip needs)</span></span></label>
-            <button type="button" class="link-btn" id="o-reset">Reset to defaults</button>
-          </fieldset>
+        <details class="block fold" id="more">
+          <summary><span class="label">More settings</span><span class="sum" id="more-sum"></span><svg class="i chev"><use href="#i-chevron-right"/></svg></summary>
+          <div class="groups">
+            <fieldset><legend>Length</legend>
+              <label>How many clips
+                <select id="o-clips"><option value="0">Auto (about 1 per 4–5 min)</option><option>3</option><option>5</option><option>8</option><option>10</option><option>12</option><option>15</option><option>20</option></select></label>
+              <div class="two">
+                <label>Shortest (seconds)<input id="o-min" type="number" inputmode="numeric" min="5" max="180" value="15"></label>
+                <label>Longest (seconds)<input id="o-max" type="number" inputmode="numeric" min="10" max="300" value="60"></label>
+              </div>
+              <label>Skip the intro (seconds)<input id="o-skip" type="number" inputmode="numeric" min="0" max="900" value="30"></label>
+              <div class="two">
+                <label>Only use from<input id="o-from" class="mono" placeholder="1:00:00"></label>
+                <label>to<input id="o-to" class="mono" placeholder="2:30:00"></label>
+              </div>
+              <p class="hint">For long Twitch VODs, a part is much faster: only that part is downloaded.</p>
+            </fieldset>
+            <fieldset><legend>Picture</legend>
+              <label>Shape
+                <select id="o-format"><option value="vertical">Vertical 9:16 (Shorts, TikTok, Reels)</option><option value="original">Original shape</option></select></label>
+              <label id="o-layout-l">Vertical framing
+                <select id="o-layout"><option value="fit">Whole picture, blurred sides</option><option value="fill">Zoom to fill (crops the sides)</option></select></label>
+              <label class="switch"><input type="checkbox" id="o-zoom" checked><span>Zoom in on big reactions</span></label>
+              <label class="switch"><input type="checkbox" id="o-cut"><span>Cut long pauses <small>needs speech</small></span></label>
+            </fieldset>
+            <fieldset><legend>Analysis</legend>
+              <label>What to look for
+                <select id="o-focus"><option value="streamer">The streamer's reactions</option><option value="action">Big game action</option></select></label>
+              <label>Speech recognition
+                <select id="o-accuracy"><option value="fast">Fast</option><option value="accurate">More accurate (slower)</option></select></label>
+              <label class="switch"><input type="checkbox" id="o-fast"><span>Fast download <small>links only: gets just the sound first, then the seconds each clip needs</small></span></label>
+              <button type="button" class="btn small quiet" id="o-reset">Reset to defaults</button>
+            </fieldset>
+          </div>
+        </details>
+
+        <div class="submit">
+          <p class="error hidden" id="form-error" role="alert"></p>
+          <div class="upload hidden" id="upload"><div class="bar" id="upload-bar" role="progressbar" aria-label="Upload" aria-valuemin="0" aria-valuemax="100"><div></div></div><span class="mono" id="upload-txt"></span><button type="button" class="btn small quiet" id="upload-stop">Cancel</button></div>
+          <div class="submit-row"><p class="hint" id="batch-hint"></p>
+            <button class="btn primary big" type="submit" id="go">Get clips</button></div>
         </div>
-      </details>
+      </div>
 
-      <button class="btn primary big" type="submit" id="go">Get clips</button>
-      <div class="bar hidden" id="upload-bar" role="progressbar" aria-label="Upload"><div></div></div>
-      <p class="error hidden" id="form-error" role="alert"></p>
+      <aside class="monitor" aria-label="Output preview">
+        <div class="mon-head"><span class="label">Output</span><span class="mono" id="mon-size">1080 × 1920</span></div>
+        <div class="mon-stage"><div class="frame" id="frame" data-layout="fit" data-format="vertical">
+          <img class="f-bg" alt=""><img class="f-fg" alt="">
+          <img class="f-head hidden" id="f-head" alt="">
+          <img class="f-cap" id="f-cap" alt="">
+        </div></div>
+        <p class="hint" id="mon-note"></p>
+      </aside>
     </form>
 
-    <div class="recent">
-      <div class="sect-head"><h2>Recent videos</h2><a href="#/videos" class="link-btn">See all →</a></div>
-      <div id="recent" class="vlist"></div>
+    <div class="howto hidden" id="howto">
+      <h2>What happens next</h2>
+      <ol>
+        <li><b>It listens and watches</b><span>Every second is scored for reactions, talking and action. Nothing leaves this computer.</span></li>
+        <li><b>It picks whole moments</b><span>Clips start and end between sentences, so nobody gets cut off.</span></li>
+        <li><b>You review and post</b><span>Trim, fix a caption, then download the clips with titles and descriptions ready to paste.</span></li>
+      </ol>
+    </div>
+
+    <div class="sect" id="latest-sect" hidden>
+      <div class="sect-head"><h2>Latest clips</h2></div>
+      <div class="strip" id="latest"></div>
+    </div>
+    <div class="sect" id="recent-sect">
+      <div class="sect-head"><h2>Recent videos</h2><a href="#/videos" class="more-link">All videos<svg class="i"><use href="#i-arrow-right"/></svg></a></div>
+      <div id="recent" class="vgrid"></div>
     </div>
     <p class="footnote">Only post clips of videos you own or have permission to use.</p>
   </section>
 
   <!-- My videos -->
-  <section id="videos" class="hidden">
-    <div class="sect-head"><h1>My videos</h1><a href="#/" class="btn primary">New clips</a></div>
-    <div id="projects" class="vlist"></div>
-    <p class="hint" id="videos-storage"></p>
+  <section id="videos" class="page hidden">
+    <div class="phead"><div><h1>My videos</h1><p class="meta" id="videos-storage">&nbsp;</p></div>
+      <div class="actions"><a href="#/" class="btn primary"><svg class="i"><use href="#i-plus"/></svg>New clips</a></div></div>
+    <div class="tools" id="v-tools">
+      <label class="field-search"><svg class="i"><use href="#i-search"/></svg><input type="search" id="v-q" placeholder="Search by title" aria-label="Search videos"></label>
+      <div class="seg" id="v-filter" role="radiogroup" aria-label="Show"></div>
+      <select id="v-sort" aria-label="Sort by"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title A–Z</option><option value="clips">Most clips</option></select>
+      <div class="seg icons" id="v-view" role="radiogroup" aria-label="View">
+        <button type="button" role="radio" data-v="grid" aria-label="Grid" data-tip="Grid"><svg class="i"><use href="#i-layout-grid"/></svg></button>
+        <button type="button" role="radio" data-v="list" aria-label="List" data-tip="List"><svg class="i"><use href="#i-list"/></svg></button>
+      </div>
+    </div>
+    <div id="projects" class="vgrid"></div>
   </section>
 
   <!-- Batch: several links at once -->
-  <section id="batch" class="hidden">
-    <a href="#/videos" class="back">← My videos</a>
+  <section id="batch" class="page hidden">
+    <a href="#/videos" class="back"><svg class="i"><use href="#i-chevron-left"/></svg>My videos</a>
     <div class="phead">
       <div><h1 id="b-title">Your links</h1><p class="meta" id="b-sub"></p></div>
-      <div class="actions"><a class="btn primary" id="b-zip">Download all</a><a class="btn" id="b-kit">Posting kit</a></div>
+      <div class="actions"><a class="btn" id="b-kit"><svg class="i"><use href="#i-package"/></svg>Posting kit</a><a class="btn primary" id="b-zip"><svg class="i"><use href="#i-download"/></svg>Download all</a></div>
     </div>
-    <div class="status" id="b-status">
-      <div class="row between"><b id="b-msg"></b><span class="dim" id="b-pct"></span></div>
-      <div class="bar"><div id="b-bar"></div></div>
-    </div>
+    <div class="status" id="b-status"><div class="row between"><b id="b-msg"></b><span class="mono" id="b-pct"></span></div><div class="bar"><div id="b-bar"></div></div></div>
     <div id="b-list"></div>
   </section>
 
-  <!-- One video and its clips -->
-  <section id="project" class="hidden">
-    <a href="#/videos" class="back">← My videos</a>
+  <!-- One video: the review workspace -->
+  <section id="project" class="page wide hidden">
+    <a href="#/videos" class="back"><svg class="i"><use href="#i-chevron-left"/></svg>My videos</a>
     <div class="phead">
-      <div>
-        <h1 id="p-title"></h1>
-        <p class="meta" id="p-sub"></p>
-      </div>
+      <div><h1 id="p-title"></h1><p class="meta" id="p-sub"></p></div>
       <div class="actions">
-        <a class="btn primary" id="p-zip">Download all</a>
-        <button class="btn" id="p-kit">Posting kit</button>
-        <div class="menu">
-          <button class="btn icon" id="p-more" aria-haspopup="true" aria-expanded="false" aria-label="More actions">⋯</button>
-          <div class="menu-list hidden" id="p-menu" role="menu">
-            <button role="menuitem" id="p-retry">Find clips again</button>
-            <a role="menuitem" id="p-orig" target="_blank" rel="noopener">Open original</a>
-            <button role="menuitem" class="danger" id="p-delete">Delete video</button>
+        <button class="btn icon" id="p-more" aria-haspopup="menu" aria-label="More actions" data-tip="More actions"><svg class="i"><use href="#i-ellipsis"/></svg></button>
+        <button class="btn" id="p-kit"><svg class="i"><use href="#i-package"/></svg>Posting kit</button>
+        <a class="btn primary" id="p-zip"><svg class="i"><use href="#i-download"/></svg><span>Download all</span></a>
+      </div>
+    </div>
+    <div class="status" id="p-status"><div class="row between"><b id="p-msg" aria-live="polite"></b><span class="mono" id="p-pct"></span></div><div class="bar"><div id="p-bar"></div></div><ol class="steps" id="p-steps"></ol></div>
+    <div id="p-notes"></div>
+    <div class="map hidden" id="map"></div>
+    <div class="review hidden" id="review">
+      <div class="rail"><div class="rail-head"><span id="p-summary"></span><button class="btn small quiet" id="sel-all" type="button">Select all</button></div><div class="rail-list" id="rail"></div></div>
+      <div class="stage" id="stage">
+        <div class="screen"><video id="player" playsinline preload="metadata"></video>
+          <button class="bigplay" id="bigplay" type="button" aria-label="Play"><svg class="i"><use href="#i-play"/></svg></button>
+          <div class="pending hidden" id="player-wait"><span class="spinner"></span><span>Making this clip…</span></div></div>
+        <div class="transport" id="transport">
+          <input type="range" id="t-seek" min="0" max="1000" value="0" step="1" aria-label="Position in the clip">
+          <div class="row between">
+            <span class="mono" id="t-time">0:00 / 0:00</span>
+            <span class="row tight">
+              <button class="btn quiet icon" id="t-prev" aria-label="Previous clip" data-tip="Previous clip (K)"><svg class="i"><use href="#i-chevron-left"/></svg></button>
+              <button class="btn quiet icon" id="t-play" aria-label="Play" data-tip="Play or pause (Space)"><svg class="i"><use href="#i-play"/></svg></button>
+              <button class="btn quiet icon" id="t-next" aria-label="Next clip" data-tip="Next clip (J)"><svg class="i"><use href="#i-chevron-right"/></svg></button>
+            </span>
+            <span class="row tight">
+              <button class="btn quiet mono rate" id="t-rate" aria-label="Playback speed 1×" data-tip="Speed">1×</button>
+              <button class="btn quiet icon" id="t-mute" aria-label="Mute" data-tip="Mute (M)"><svg class="i"><use href="#i-volume-2"/></svg></button>
+              <button class="btn quiet icon" id="t-full" aria-label="Full screen" data-tip="Full screen (F)"><svg class="i"><use href="#i-maximize"/></svg></button>
+            </span>
           </div>
         </div>
       </div>
-    </div>
-    <div class="status" id="p-status">
-      <div class="row between"><b id="p-msg"></b><span class="dim" id="p-pct"></span></div>
-      <div class="bar"><div id="p-bar"></div></div>
-    </div>
-    <div id="p-notes"></div>
-    <div class="sect-head clips-head">
-      <p class="summary" id="p-summary"></p>
-      <button class="btn small hidden" id="p-select" aria-pressed="false">Select</button>
+      <div class="inspector" id="inspector"></div>
     </div>
     <div id="top-out" class="top-out hidden"></div>
-    <div id="clips" class="clips"></div>
 
     <div class="below">
-      <details class="fold card kitbox hidden" id="p-kitbox">
-        <summary><span>Posting kit</span> <span class="dim">one title and caption for every clip from this video</span></summary>
-        <p class="hint">Change the text, then download the kit: the clips numbered in posting order, plus a page with
-          Copy buttons and a posting schedule. Series parts add "Part 2" and point to the next part.</p>
-        <label>Title<input id="k-title" maxlength="100"></label>
-        <label>YouTube description<textarea id="k-desc" rows="5"></textarea></label>
-        <label>TikTok / Reels caption<textarea id="k-cap" rows="3"></textarea></label>
-        <div class="row between"><span class="hint" id="k-msg"></span>
-          <div class="row"><button class="btn small" id="k-reset">Back to automatic</button>
-            <button class="btn small" id="k-save">Save</button>
-            <a class="btn small" id="k-dl">Download kit</a></div></div>
-        <div class="kit-preview" id="k-preview"></div>
+      <details class="panel fold hidden" id="p-kitbox">
+        <summary><svg class="i"><use href="#i-package"/></svg><span class="label">Posting kit</span><span class="sum">One title and caption for every clip from this video</span><svg class="i chev"><use href="#i-chevron-right"/></svg></summary>
+        <div class="fold-body">
+          <p class="hint">Change the text, then download the kit: the clips numbered in posting order, plus a page with Copy buttons and a posting schedule. Series parts add “Part 2” and point to the next part.</p>
+          <label>Title<input id="k-title" maxlength="100"></label>
+          <label>YouTube description<textarea id="k-desc" rows="5"></textarea></label>
+          <label>TikTok / Reels caption<textarea id="k-cap" rows="3"></textarea></label>
+          <div class="row between"><span class="hint" id="k-msg"></span>
+            <div class="row"><button class="btn small quiet" id="k-reset">Back to automatic</button><button class="btn small" id="k-save">Save</button><a class="btn small primary" id="k-dl">Download kit</a></div></div>
+          <div class="kit-preview" id="k-preview"></div>
+        </div>
       </details>
-      <details class="fold card transcript hidden" id="p-tr">
-        <summary><span>Fix the captions</span> <span class="dim" id="p-tr-src"></span></summary>
-        <p class="hint">Captions come from YouTube's own captions when the video has them, otherwise from speech
-          recognition. If they're missing or wrong, paste the video's transcript here and the clips are made again
-          with it. On YouTube: open the description, click <b>Show transcript</b>, select all of it (with the times
-          like 0:05) and copy. .srt and .vtt subtitles work too.</p>
-        <textarea id="p-tr-text" rows="7" placeholder="0:00&#10;what's up guys&#10;0:04&#10;no way bro look at this…"></textarea>
-        <div class="row between"><span class="hint" id="p-tr-msg"></span>
-          <div class="row"><button class="btn small hidden" id="p-tr-remove">Stop using my transcript</button>
-          <button class="btn small" id="p-tr-use">Use this transcript</button></div></div>
+      <details class="panel fold hidden" id="p-tr">
+        <summary><svg class="i"><use href="#i-captions"/></svg><span class="label">Caption source</span><span class="sum" id="p-tr-src"></span><svg class="i chev"><use href="#i-chevron-right"/></svg></summary>
+        <div class="fold-body">
+          <p class="hint">Captions come from YouTube's own captions when the video has them, otherwise from speech recognition. If they're missing or wrong, paste the video's transcript here and the clips are made again with it. On YouTube: open the description, click <b>Show transcript</b>, select all of it (with the times like 0:05) and copy. .srt and .vtt subtitles work too.</p>
+          <textarea id="p-tr-text" rows="7" aria-label="Transcript" placeholder="0:00&#10;what's up guys&#10;0:04&#10;no way bro look at this…"></textarea>
+          <div class="row between"><span class="hint" id="p-tr-msg"></span>
+            <div class="row"><button class="btn small quiet hidden" id="p-tr-remove">Stop using my transcript</button><button class="btn small primary" id="p-tr-use">Use this transcript</button></div></div>
+        </div>
       </details>
     </div>
   </section>
 
   <!-- Top lists -->
-  <section id="top" class="hidden">
-    <div class="sect-head"><h1>Top lists</h1></div>
-    <p class="lede">Put your best moments in order and get one ranked video: the title, a numbered list, and a big “#3” for each moment.</p>
+  <section id="top" class="page wide hidden">
+    <div class="phead"><div><h1>Top lists</h1><p class="meta">Rank your best moments and get one video: a title, a numbered list, and a big “#3” for each moment.</p></div></div>
     <div class="top-grid">
-      <div class="card">
-        <h2><span class="step">1</span> Pick moments</h2>
-        <div class="row">
-          <label class="btn small" for="t-files">Upload videos</label>
-          <input id="t-files" type="file" accept="video/*,.mkv,.flv,.ts" multiple hidden>
-          <span class="hint" id="t-upmsg"></span>
-        </div>
+      <div class="panel pool-panel">
+        <div class="panel-head"><h2>Your moments</h2>
+          <label class="btn small" for="t-files"><svg class="i"><use href="#i-upload"/></svg>Upload videos</label>
+          <input id="t-files" type="file" accept="video/*,.mkv,.flv,.ts" multiple class="vh"></div>
+        <div class="tools tight"><label class="field-search"><svg class="i"><use href="#i-search"/></svg><input type="search" id="t-q" placeholder="Search quotes and videos" aria-label="Search clips"></label>
+          <select id="t-sort" aria-label="Sort clips"><option value="score">Best score</option><option value="new">Newest</option><option value="long">Longest</option><option value="short">Shortest</option></select></div>
+        <p class="hint" id="t-upmsg" aria-live="polite"></p>
         <div id="t-pool" class="pool"></div>
       </div>
-      <div class="card">
-        <h2><span class="step">2</span> Your list <span class="dim small" id="t-count"></span></h2>
-        <label>Title <span class="dim">(*stars* make words yellow; the number follows your list)</span><input id="t-title" maxlength="120" value="Top 5 *craziest* moments"></label>
-        <label>Small line under the title <span class="dim">(optional)</span><input id="t-sub" maxlength="60" placeholder="(best one last 😭💀)"></label>
+      <div class="panel build-panel">
+        <div class="panel-head"><h2>Your ranking</h2><span class="mono dim" id="t-count"></span></div>
+        <label>Title<input id="t-title" maxlength="120" value="Top 5 *craziest* moments"></label>
+        <p class="hint">*Stars* make words yellow. The number follows your list.</p>
+        <label>Small line under the title<input id="t-sub" maxlength="60" placeholder="Optional, e.g. best one last 😭"></label>
         <ol id="t-items" class="titems"></ol>
-        <p class="hint" id="t-empty">Nothing here yet. Add moments from the left, or select clips on a video's page.</p>
-        <details class="fold">
-          <summary><span>Style</span> <span class="dim" id="t-style-sum"></span></summary>
-          <div class="grid">
-            <label>Order
-              <select id="t-order"><option value="countdown">Countdown: best one last</option><option value="ascending">#1 first</option></select></label>
-            <label>Seconds per moment
-              <select id="t-secs"><option>10</option><option>15</option><option selected>20</option><option>30</option><option>45</option><option>60</option></select></label>
-            <label>Caption style
-              <select id="t-style"><option value="highlight">Bold, word lights up yellow</option>
-                <option value="green">Bold, word lights up green</option>
-                <option value="pop">TikTok pop (one big word at a time)</option>
-                <option value="streamer">Streamer clip (big condensed white)</option>
-                <option value="yellow" selected>Yellow cartoon text</option>
-                <option value="clean">Clean subtitles</option>
-                <option value="box">White text on dark box</option></select></label>
-            <label>Framing
-              <select id="t-layout"><option value="fit">Whole picture, blurred background</option><option value="fill">Zoom to fill (crops the sides)</option></select></label>
-            <label class="check"><input type="checkbox" id="t-captions" checked> Captions</label>
-            <label class="check"><input type="checkbox" id="t-zoom" checked> Zoom in on big reactions</label>
-            <label class="check"><input type="checkbox" id="t-cut"> Cut long pauses</label>
+        <p class="empty" id="t-empty">Add at least two moments from the left. You can also select clips on a video's page.</p>
+        <div class="seqbox hidden" id="t-seq"></div>
+        <details class="fold inset">
+          <summary><span class="label">Style</span><span class="sum" id="t-style-sum"></span><svg class="i chev"><use href="#i-chevron-right"/></svg></summary>
+          <div class="fold-body">
+            <div class="two">
+              <label>Order<select id="t-order"><option value="countdown">Countdown: best one last</option><option value="ascending">#1 first</option></select></label>
+              <label>Seconds per moment<select id="t-secs"><option>10</option><option>15</option><option selected>20</option><option>30</option><option>45</option><option>60</option></select></label>
+            </div>
+            <label>Framing<select id="t-layout"><option value="fit">Whole picture, blurred background</option><option value="fill">Zoom to fill (crops the sides)</option></select></label>
+            <label class="switch"><input type="checkbox" id="t-captions" checked><span>Captions</span></label>
+            <select id="t-style" aria-label="Caption style" data-picker><option value="highlight">Bold, word lights up yellow</option><option value="green">Bold, word lights up green</option><option value="pop">TikTok pop (one big word at a time)</option><option value="streamer">Streamer clip (big condensed white)</option><option value="yellow" selected>Yellow cartoon text</option><option value="clean">Clean subtitles</option><option value="box">White text on dark box</option></select>
+            <label class="switch"><input type="checkbox" id="t-zoom" checked><span>Zoom in on big reactions</span></label>
+            <label class="switch"><input type="checkbox" id="t-cut"><span>Cut long pauses</span></label>
           </div>
         </details>
-        <button class="btn primary big" id="t-make" disabled>Make my Top list</button>
         <p class="error hidden" id="t-error" role="alert"></p>
+        <button class="btn primary big wide-btn" id="t-make" disabled>Make my Top list</button>
       </div>
     </div>
+    <div class="sect" id="made-sect" hidden><div class="sect-head"><h2>Top lists you've made</h2></div><div id="made" class="vgrid"></div></div>
   </section>
 
   <!-- Settings -->
-  <section id="settings" class="hidden">
-    <div class="sect-head"><h1>Settings</h1></div>
-    <div class="card" id="storage">
-      <h2>Storage</h2>
-      <p class="meta" id="st-line">checking…</p>
-      <p class="hint">Cleans up by itself so a full disk never slows down or breaks your downloads. It never touches a
-        video that's being worked on, and editing clips from link videos keeps working (just the piece needed is
-        downloaded again).</p>
-      <label class="check"><input type="checkbox" id="st-on"> Clean up automatically</label>
-      <div class="grid">
-        <label>Delete the downloaded full video after
-          <select id="st-keep"><option value="1">1 hour</option><option value="24">1 day</option>
-            <option value="72">3 days</option><option value="168">1 week</option></select></label>
-        <label>Delete whole videos and their clips after
-          <select id="st-days"><option value="3">3 days</option><option value="7">1 week</option>
-            <option value="14">2 weeks</option><option value="30">30 days</option><option value="0">Never</option></select></label>
-        <label>Storage limit
-          <select id="st-max"><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option>
-            <option value="50">50 GB</option><option value="100">100 GB</option><option value="0">No limit</option></select></label>
+  <!-- Performance: YouTube results (drawn by performance.js) -->
+  <section id="performance" class="page hidden">
+    <div class="phead"><div><h1>Performance</h1><p class="meta" id="perf-sub">&nbsp;</p></div>
+      <div class="actions"><button class="btn icon hidden" id="yt-more" aria-haspopup="menu" aria-label="YouTube connection"><svg class="i"><use href="#i-ellipsis"/></svg></button><button class="btn hidden" id="yt-sync"><svg class="i"><use href="#i-refresh-cw"/></svg><span>Update</span></button></div></div>
+    <div id="perf"></div>
+  </section>
+
+  <section id="settings" class="page narrow hidden">
+    <div class="phead"><div><h1>Settings</h1></div></div>
+    <div class="setgroup" id="storage">
+      <div class="set-intro"><h2>Storage</h2><p class="hint">Cleans up by itself so a full disk never breaks your downloads. A video that's being worked on is never touched, and clips from links stay editable: just the piece needed is downloaded again.</p></div>
+      <div class="panel">
+        <div id="st-meter"></div>
+        <label class="switch line"><span>Clean up automatically</span><input type="checkbox" id="st-on"></label>
+        <label class="line">Delete the downloaded full video after
+          <select id="st-keep"><option value="1">1 hour</option><option value="24">1 day</option><option value="72">3 days</option><option value="168">1 week</option></select></label>
+        <label class="line">Delete whole videos and their clips after
+          <select id="st-days"><option value="3">3 days</option><option value="7">1 week</option><option value="14">2 weeks</option><option value="30">30 days</option><option value="0">Never</option></select></label>
+        <label class="line">Storage limit
+          <select id="st-max"><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option><option value="100">100 GB</option><option value="0">No limit</option></select></label>
+        <div class="line"><span class="hint" id="st-msg" aria-live="polite"></span><button class="btn small" id="st-clean">Clean up now</button></div>
       </div>
-      <div class="row between"><span class="hint" id="st-msg"></span>
-        <button class="btn small" id="st-clean">Clean up now</button></div>
     </div>
-    <div class="card">
-      <h2>Clip picker learning</h2>
-      <p class="meta" id="learn-line">No ratings yet.</p>
-      <p class="hint">Rate clips with 👍 or 👎 on a video's page. After 3 ratings, the app picks more clips like the ones you liked.</p>
-      <button class="btn small" id="learn-reset">Forget my ratings</button>
+    <div class="setgroup">
+      <div class="set-intro"><h2>Clip picker</h2><p class="hint">Rate clips on a video's page. After 3 ratings, the picker leans towards what your liked clips have in common. With YouTube connected on the <a href="#/performance">Performance</a> page, it also learns from how your posted clips did.</p></div>
+      <div class="panel"><div id="learn-body"></div><div class="line"><span id="learn-line">No ratings yet.</span><button class="btn small" id="learn-reset">Forget my ratings</button></div></div>
     </div>
-    <div class="card hidden" id="account">
-      <h2>Owner sign-in</h2>
-      <p class="hint">This app is locked with your owner password.</p>
-      <button class="btn small" id="signout">Sign out</button>
+    <div class="setgroup">
+      <div class="set-intro"><h2>Keyboard</h2><p class="hint">Shortcuts pause while you're typing.</p></div>
+      <div class="panel keys">
+        <div class="line"><span>Search, or paste a link from anywhere</span><kbd data-mod="K"></kbd></div>
+        <div class="line"><span>Start making clips</span><kbd data-mod="↵"></kbd></div>
+        <div class="line"><span>Next and previous clip</span><span class="row tight"><kbd>J</kbd><kbd>K</kbd></span></div>
+        <div class="line"><span>Play or pause</span><kbd>Space</kbd></div>
+        <div class="line"><span>Mute, full screen</span><span class="row tight"><kbd>M</kbd><kbd>F</kbd></span></div>
+      </div>
+    </div>
+    <div class="setgroup hidden" id="account">
+      <div class="set-intro"><h2>Owner sign-in</h2><p class="hint">This app is locked with your owner password.</p></div>
+      <div class="panel"><div class="line"><span>You're signed in on this browser.</span><button class="btn small" id="signout"><svg class="i"><use href="#i-log-out"/></svg>Sign out</button></div></div>
     </div>
   </section>
 </main>
 
-<!-- Selection bar (clips page) -->
+<!-- Selected clips (review workspace) -->
 <div class="selbar hidden" id="selbar" role="region" aria-label="Selected clips">
-  <span id="sel-count"></span>
-  <button class="btn small" id="sel-dl">Download</button>
-  <button class="btn primary small" id="sel-top">Add to Top list →</button>
-  <button class="link-btn" id="sel-clear">Clear</button>
+  <span id="sel-count" aria-live="polite"></span>
+  <button class="btn small" id="sel-dl"><svg class="i"><use href="#i-download"/></svg>Download</button>
+  <button class="btn primary small" id="sel-top"><svg class="i"><use href="#i-list-ordered"/></svg>Add to Top list</button>
+  <button class="btn small quiet icon" id="sel-clear" aria-label="Clear selection"><svg class="i"><use href="#i-x"/></svg></button>
 </div>
 
-<div class="dropzone hidden" id="dropzone" aria-hidden="true"><div>Drop the video to get clips</div></div>
+<div class="dropzone hidden" id="dropzone" aria-hidden="true"><div><svg class="i"><use href="#i-film"/></svg><b>Drop the video to load it</b><span>MP4, MOV, MKV, WEBM, FLV or TS</span></div></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<dialog id="confirm"><form method="dialog">
+<div class="menu" id="menu" popover role="menu"></div>
+<dialog class="palette" id="palette" aria-label="Search">
+  <div class="pal-in"><svg class="i"><use href="#i-search"/></svg><input id="pal-q" type="text" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search videos, jump to a page, or paste a link" aria-label="Search videos, pages, or paste a link"><kbd>Esc</kbd></div>
+  <div id="pal-list" role="listbox" aria-label="Results"></div>
+</dialog>
+<dialog class="ytv" id="yt-video" aria-label="How this video did"></dialog>
+<dialog class="confirm" id="confirm"><form method="dialog">
   <p id="confirm-msg"></p>
   <div class="row end"><button class="btn" value="no">Cancel</button><button class="btn primary" id="confirm-ok" value="yes">OK</button></div>
 </form></dialog>
-
-<template id="clip-tpl">
-  <article class="clip">
-    <div class="media">
-      <video controls preload="metadata" playsinline></video>
-      <div class="pending"><div class="spinner"></div><span>Making this clip…</span></div>
-      <label class="pick" title="Select this clip"><input type="checkbox" class="sel" aria-label="Select this clip"></label>
-    </div>
-    <div class="clip-body">
-      <div class="row between">
-        <b class="rank"></b>
-        <span class="row" style="gap:4px">
-          <span class="rate">
-            <button class="vote" data-v="1" title="Good clip: find more like this" aria-label="Good clip">👍</button>
-            <button class="vote" data-v="-1" title="Bad clip: find fewer like this" aria-label="Bad clip">👎</button>
-          </span>
-          <button class="score" aria-expanded="false" title="Why this clip?"></button>
-        </span>
-      </div>
-      <div class="why hidden"><ul class="reasons"></ul><p class="hint when"></p></div>
-      <p class="quote"></p>
-      <div class="row tools">
-        <a class="btn small dl">Download</a>
-        <button class="btn small edit-toggle" aria-expanded="false">Edit</button>
-        <button class="btn small post-toggle" aria-expanded="false">Post text</button>
-      </div>
-      <p class="hint rate-msg"></p>
-      <div class="edit hidden">
-        <div class="etabs" role="tablist" aria-label="Edit"><button role="tab" data-t="trim" class="active" aria-selected="true">Trim</button><button role="tab" data-t="look" aria-selected="false">Text &amp; look</button></div>
-        <div class="epane" data-t="trim">
-          <div class="adj-row"><span>Start</span><button data-d="start:-5">−5s</button><button data-d="start:-1">−1s</button><span class="adj-start mono"></span><button data-d="start:1">+1s</button><button data-d="start:5">+5s</button></div>
-          <div class="adj-row"><span>End</span><button data-d="end:-5">−5s</button><button data-d="end:-1">−1s</button><span class="adj-end mono"></span><button data-d="end:1">+1s</button><button data-d="end:5">+5s</button></div>
-        </div>
-        <div class="epane hidden" data-t="look">
-          <label>Headline <span class="dim">(*stars* highlight words)</span><input class="e-headline" maxlength="140"></label>
-          <div class="heads"></div>
-          <div class="two">
-            <label>Headline look<select class="e-hstyle"><option value="pop">Big colourful title</option><option value="bar">Meme bar</option><option value="none">None</option></select></label>
-            <label>Caption style<select class="e-cstyle"><option value="highlight">Bold, word lights up yellow</option>
-                <option value="green">Bold, word lights up green</option>
-                <option value="pop">TikTok pop (one big word at a time)</option>
-                <option value="streamer">Streamer clip (big condensed white)</option>
-                <option value="yellow">Yellow cartoon text</option>
-                <option value="clean">Clean subtitles</option>
-                <option value="box">White text on dark box</option></select></label>
-          </div>
-          <label>Caption words <span class="dim">(fix anything that was misheard)</span><textarea class="e-words" rows="4" spellcheck="true"></textarea></label>
-          <div class="checks">
-            <label class="check"><input type="checkbox" class="e-captions"> Captions</label>
-            <label class="check"><input type="checkbox" class="e-zoom"> Zooms</label>
-            <label class="check"><input type="checkbox" class="e-cut"> Cut pauses</label>
-            <label class="check"><input type="checkbox" class="e-cold"> Start with the best moment</label>
-          </div>
-        </div>
-        <div class="row end"><button class="btn small e-cancel">Cancel</button><button class="btn primary small e-apply">Save &amp; remake clip</button></div>
-      </div>
-      <div class="post hidden">
-        <div class="post-tabs" role="tablist" aria-label="Where it's for">
-          <button role="tab" data-p="youtube" class="active">Title</button><button role="tab" data-p="description">Description</button><button role="tab" data-p="tiktok">TikTok</button><button role="tab" data-p="instagram">Instagram</button>
-        </div>
-        <textarea class="post-text" rows="4" spellcheck="false" aria-label="Post text"></textarea>
-        <div class="row between">
-          <button class="btn small post-next">Another idea</button>
-          <button class="btn small post-copy">Copy</button>
-        </div>
-        <p class="cat hint"></p>
-      </div>
-    </div>
-  </article>
-</template>
-
-<script src="/app.js"></script>
+<noscript><p style="padding:24px">ClipDistrict needs JavaScript to run.</p></noscript>
 </body>
 </html>

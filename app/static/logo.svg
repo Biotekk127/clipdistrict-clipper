@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ClipDistrict">
-  <rect width="64" height="64" rx="13" fill="#0a0c11"/>
-  <path fill="none" stroke="#d7bb74" stroke-width="3" d="M17 7H47V11H52V16H57V48H52V53H47V57H17V53H12V48H7V16H12V11H17Z"/>
-  <mask id="c" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#fff"/><path d="M31.2 16 L34.4 48" stroke="#000" stroke-width="2.4"/></mask>
-  <path fill="#efebe1" mask="url(#c)" d="M24.5 20.5 L44.5 32 L24.5 43.5Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ClipDistrict"><rect width="64" height="64" rx="15" fill="#11151e"/><g transform="translate(12 11.5) scale(1.32)"><path fill="#f4f5f8" d="M6 4.6v22.8l7.2-4.3 3-18.1L10 1.9A2.7 2.7 0 0 0 6 4.6Z" transform="translate(0 1)"/><path fill="#8b7cff" d="m19.4 7.4-2.5 15.1 10-5.9a2.7 2.7 0 0 0 0-4.7Z" transform="translate(0 1.6)"/></g></svg>
