@@ -81,7 +81,18 @@ The YouTube part alone takes seconds and uses a stand-in for Google (`tests/fake
 - `listen` setting: `auto` (over 40 min without captions: only the promising stretches, `analyze.listen_spans`), `all`, `off`.
 - Fast download turns on by itself for Twitch links.
 
-## State on 2026-12-22
-- All 82 tests pass. A real 91-minute Twitch VOD made 4 captioned clips in 4.5 minutes, 0.7 GB of memory at peak.
+## What was going on in a Twitch VOD (2026-12-23)
+- `app/sections.py`, Twitch links only (`is_twitch`). Frames come from the 360p playlist with range requests; SigLIP's image
+  half runs in onnxruntime (already installed for speech). `sections.npz` holds the text descriptions as numbers, so the
+  text half isn't needed. To change a description, embed it with the same model's text half and rebuild that file.
+- Saved in `project.info.sections` (times in the original VOD); each clip gets `activity: {kind, label?}`.
+- `analyze._choose` and `listen_spans` share clips and listening over the kinds. Series clips are only labelled.
+- If frames or the model fail, Twitch's own categories are used and a note says so. Clips are always made.
+- The constants at the top were set by comparing with streams sorted by eye.
+
+## State on 2026-12-23
+- 93 tests. A real 4.2-hour Twitch VOD (chatting, videos, a game) gave 6 clips over all of them in 11 minutes, on a machine
+  busy with tests. Sections matched a check by eye on 367 of 413 frames from 7 streams (82% to 100% each).
+- An earlier 91-minute Twitch VOD made 4 captioned clips in 4.5 minutes, 0.7 GB of memory at peak.
 - **Not tested here:** downloading a whole Twitch VOD with Fast download off, and real YouTube downloads.
 - Ideas for later: posting to YouTube from the app (needs upload permission and Google's review), results from TikTok.

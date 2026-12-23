@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
-from app import analyze, captions, cleanup, posts, store, subs
+from app import analyze, captions, cleanup, posts, sections, store, subs
 from app.download import DownloadError, fetch, fetch_audio, fetch_section
 from app.media import MediaError, extract_speech_audio, locate, probe, thumbnail
 from app.render import concat, render
@@ -33,6 +33,10 @@ _speech_lock = threading.Lock()  # one speech model, used by one job at a time
 def _transcribe(*args, **kwargs):
     from app.transcribe import transcribe
     return transcribe(*args, **kwargs)
+
+
+def _find_sections(*args, **kwargs):  # replaced in tests: the real one asks Twitch
+    return sections.find(*args, **kwargs)
 
 
 def _speech(*args, **kwargs):
@@ -154,11 +158,17 @@ def process(pid: str) -> None:
     if duration < 5:
         raise MediaError("This video is too short to clip.")
 
+    # Twitch only: which parts are gaming, reacting and chatting.
+    section_notes: list[str] = []
+    parts = _sections_for(pid, proj["source"].get("url") if is_url else None, info, offset, meta["duration"],
+                          section_notes)
+
     # 2. What's being said. In order: a transcript the user pasted (their manual backup), YouTube's own
     #    captions (fetched automatically, free), then free local speech recognition. If all fail, keep going
     #    with audio and visual signals only. Fast mode runs speech recognition on the chosen clips only.
     transcript, source = None, None
     notes = [notes_intro] if notes_intro else []
+    notes += section_notes
     if fast:
         notes.append("Fast mode: only the sound was scanned and only the clips' video was downloaded.")
     user_tf = d / "transcript_user.json"
@@ -218,7 +228,7 @@ def process(pid: str) -> None:
         notes.append(f"Clip picking used what it learned from {' and '.join(what)}.")
     mode, platform, focus = s.get("mode", "moments"), s.get("platform", "youtube"), s.get("focus", "streamer")
     if listen_first:
-        transcript, source = _listen_to_best(pid, d, scan, sig, lo, hi, mode, focus, tuned, s, notes)
+        transcript, source = _listen_to_best(pid, d, scan, sig, lo, hi, mode, focus, tuned, s, notes, parts)
         sig = analyze.build_signals(db, lo, transcript, scenes, heat or None)
         _status(pid, "analyzing", "Finding the best moments", 0.8)
     if mode == "marathon":
@@ -226,14 +236,15 @@ def process(pid: str) -> None:
         cap = analyze.MARATHON_MAX.get(platform, SHORTS_MAX)
         if platform == "youtube":
             cap -= COLD_OPEN[0] + COLD_OPEN[1] + 1  # room for the cold open, so it stays a Short (3 min max)
-        picks = analyze.pick_marathon(sig, lo, hi, transcript, count, cap, focus, tuned)
+        picks = analyze.pick_marathon(sig, lo, hi, transcript, count, cap, focus, tuned, sections=parts)
     elif mode == "series":
         picks = analyze.pick_series(sig, lo, hi, transcript, int(s.get("parts") or 0), s.get("part_len", "normal"),
                                     focus, tuned)
     else:
         count = auto_count(duration) if int(s["clips"]) <= 0 else int(s["clips"])
         max_len = min(float(s["max_len"]), SHORTS_MAX) if platform == "youtube" else float(s["max_len"])
-        picks = analyze.pick_clips(sig, lo, hi, transcript, count, float(s["min_len"]), max_len, focus, tuned)
+        picks = analyze.pick_clips(sig, lo, hi, transcript, count, float(s["min_len"]), max_len, focus, tuned,
+                                   parts)
     if not picks:
         raise MediaError("Couldn't find any clip-worthy moments. Try a longer video or shorter clip lengths.")
 
@@ -251,6 +262,8 @@ def process(pid: str) -> None:
     clips = []
     for i, c in enumerate(picks, 1):
         clip = {"n": i, **c, "offset": offset, "file": None}
+        if part := sections.at(parts, c["start"], c["end"]):
+            clip["activity"] = {k: part[k] for k in ("kind", "label") if k in part}
         clip["posts"] = posts.build(clip, text_between(transcript, c["start"], c["end"]), title,
                                     info.get("uploader"), rank=i, source_url=info.get("webpage_url"),
                                     platform=s.get("platform", "youtube"))
@@ -299,15 +312,40 @@ def _is_youtube(url: str) -> bool:
     return host == "youtu.be" or host.endswith(("youtube.com", "youtube-nocookie.com"))
 
 
+def _sections_for(pid: str, url: str | None, info: dict, offset: float, duration: float, notes: list[str]) -> list[dict]:
+    """Twitch only: the stream sorted into gaming, reacting and chatting, in the downloaded file's own time. Kept with
+    the project, so finding clips again doesn't look again. Never stops the clips from being made."""
+    if not url or not sections.is_twitch(url) or duration < sections.SHORTEST:
+        return []
+    got = info.get("sections")
+    if not got or got["how"] != "picture":  # not looked at yet, or it didn't work last time
+        try:
+            got = _find_sections(url, offset, offset + duration, store.MODELS,
+                                 lambda text, p: _status(pid, "preparing", text, p))
+        except Exception as e:
+            log.warning("couldn't sort the stream into sections: %s", e)
+            got = {"sections": [], "how": "none"}
+        store.update(pid, info={**info, "sections": got})
+    if got["how"] == "picture":
+        notes.append("Sorted the stream into gaming, reacting and chatting by looking at a frame every "
+                     f"{round(got['step'])} seconds.")
+    elif got["sections"]:
+        notes.append("Couldn't look at the picture of this stream, so its sections come from the categories set on Twitch. "
+                     "Those can't tell reacting from chatting. Use \"Find clips again\" to look again.")
+    else:
+        notes.append("Couldn't sort this stream into gaming, reacting and chatting. Use \"Find clips again\" to try again.")
+    return [{**s, "start": s["start"] - offset, "end": s["end"] - offset} for s in got["sections"]]
+
+
 def _listen_to_best(pid: str, d: Path, scan: Path, sig: dict, lo: float, hi: float, mode: str, focus: str,
-                    tuned: dict | None, s: dict, notes: list[str]):
+                    tuned: dict | None, s: dict, notes: list[str], parts: list[dict] | None = None):
     """Long streams: find the promising stretches by sound and picture, then run speech recognition on those, so the
     final pick knows what was said. Hearing every word of a 6-hour stream takes far longer and finds little more."""
     width, budget = LISTEN.get(mode, LISTEN["moments"])
     if mode == "moments":
         width = max(width, float(s["max_len"]) * 1.6)
         budget = max(budget, 3 * width * int(s["clips"]))  # about three candidates for each clip asked for
-    spans = analyze.listen_spans(sig, lo, hi, width, min(budget, hi - lo), focus, tuned)
+    spans = analyze.listen_spans(sig, lo, hi, width, min(budget, hi - lo), focus, tuned, parts)
     transcript, source = _speech_spans(pid, d, scan, spans, s, notes, "Listening to the best parts",
                                        "so clips were picked from the sound and picture only, and have no captions")
     if transcript:

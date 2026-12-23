@@ -40,7 +40,9 @@ export function drawProject(p, wantClip) {
   $("#p-msg").textContent = p.message; $("#p-pct").textContent = p.progress ? `${Math.round(p.progress * 100)}%` : "";
   $("#p-bar").style.width = `${Math.round(p.progress * 100)}%`;
   drawSteps(p, isTop);
-  const notes = (p.notes || []).filter((n) => !/^Captions come from /.test(n)).map((n) => `<div class="note">${icon("captions")}<span>${esc(n)}</span></div>`);
+  const said = (p.notes || []).filter((n) => !/^Captions come from /.test(n)), routine = said.filter((n) => ROUTINE.test(n));
+  const notes = said.filter((n) => !ROUTINE.test(n)).map((n) => `<div class="note">${icon("captions")}<span>${esc(n)}</span></div>`);
+  if (routine.length) notes.push(`<details class="how"><summary>How these clips were found</summary><ul>${routine.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`);
   if (p.status === "failed") notes.unshift(`<div class="note err">${icon("triangle-alert")}<span><b>Couldn't finish.</b> ${esc(p.error || p.message)}</span><button class="btn small" data-act="retry">Try again</button></div>`);
   setHTML($("#p-notes"), notes.join(""));
 
@@ -57,6 +59,7 @@ export function drawProject(p, wantClip) {
   if (isTop) { drawTop(p); return; }
   const box = $("#p-kitbox");
   if (made && (box.dataset.pid !== p.id || box.dataset.made !== String(made))) loadKit(p, made);
+  if (first || (only && !clips.some((c) => c.activity?.kind === only))) only = null;
   if (!clips.length) return;
   if (first || !clipOf(active)) active = clipOf(wantClip)?.n ?? clips.find((c) => c.file)?.n ?? clips[0].n;
   drawAll();
@@ -69,7 +72,7 @@ export function openClip(n, keepPlaying = true) {
   drawAll(); if (playing) player.play().catch(() => {});
   $(`#rail [data-id="${n}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
-const step = (d) => { const c = cur?.clips || []; if (c.length) openClip(c[(idxOf(active) + d + c.length) % c.length].n); };
+const step = (d) => { const c = cur?.clips ? shown() : []; if (c.length) openClip(c[(c.findIndex((x) => x.n === active) + d + c.length) % c.length].n); };
 
 function drawSteps(p, isTop) {
   if (isTop || /^(Updating|Remaking)/.test(p.message)) { setHTML($("#p-steps"), ""); return; }
@@ -79,14 +82,51 @@ function drawSteps(p, isTop) {
   setHTML($("#p-steps"), all.map(([name], i) => `<li class="${i < at ? "done" : i === at ? "now" : ""}">${i < at ? icon("check") : ""}${name}</li>`).join(""));
 }
 
+// Notes about a normal run are folded away; anything that went wrong stays in the open.
+const ROUTINE = /^(Skipped the first|Sorted the stream|Fast mode:|Long video:|Used YouTube's|Clip picking used)/;
+
+/* ---- what the streamer was doing (Twitch only) ---- */
+const KINDS = { game: "Gaming", react: "Reacting", chat: "Chatting", irl: "Out and about", break: "Break screen" };
+const kindName = (s) => s.kind === "game" && s.label ? s.label : KINDS[s.kind];
+const span = (s) => { const m = Math.round(s / 60); return m < 1 ? "under 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+let only = null;  // the kind the clip list is narrowed to
+const shown = () => cur.clips.filter((c) => !only || c.activity?.kind === only);
+const sectionsOf = (p) => (p.info || {}).sections?.sections || [];
+const timeLink = (url, t) => /twitch\.tv\/videos/.test(url || "") ? `${url.split("?")[0]}?t=${Math.floor(t / 3600)}h${Math.floor(t / 60) % 60}m${Math.floor(t) % 60}s` : /youtu/.test(url || "") ? `${url}${url.includes("?") ? "&" : "?"}t=${Math.floor(t)}s` : "";
+function kindsBand(p, off, dur) {
+  const pc = (t) => (t / dur * 100).toFixed(3);
+  return `<div class="map-kinds">${sectionsOf(p).map((s) => { const a = Math.max(0, s.start - off), b = Math.min(dur, s.end - off), text = `${kindName(s)}, ${fmt(s.start)} to ${fmt(s.end)}`;
+    return b > a ? `<span class="k-${s.kind}${only && only !== s.kind ? " off" : ""}" style="left:${pc(a)}%;width:${pc(b - a)}%" title="${esc(text)}"><b>${esc(kindName(s))}</b></span>` : ""; }).join("")}</div>`;
+}
+function kindsKey(p) {
+  const secs = {}; sectionsOf(p).forEach((s) => { secs[s.kind] = (secs[s.kind] || 0) + s.end - s.start; });
+  const n = (k) => p.clips.filter((c) => c.activity?.kind === k).length;
+  return `<div class="map-key" role="group" aria-label="Show clips from">${Object.keys(KINDS).filter((k) => secs[k]).map((k) => { const inner = `<i class="k-${k}"></i><b>${KINDS[k]}</b><span>${span(secs[k])}${n(k) ? `, ${plural(n(k), "clip")}` : ""}</span>`;
+    return n(k) ? `<button type="button" data-kind="${k}" aria-pressed="${only === k}">${inner}</button>` : `<span class="key">${inner}</span>`; }).join("")}</div>`;
+}
+function kindsList(p) {
+  const url = (p.info || {}).webpage_url, list = sectionsOf(p);
+  return `<details class="map-list"${mapOpen ? " open" : ""}><summary>All ${plural(list.length, "section")} with times</summary><ol>${list.map((s) => {
+    const mine = p.clips.map((c, i) => [c, i]).filter(([c]) => { const m = (c.start + c.end) / 2 + (c.offset || 0); return m >= s.start && m < s.end; }), href = timeLink(url, s.start), at = `${fmt(s.start)} – ${fmt(s.end)}`;
+    return `<li><i class="k-${s.kind}"></i>${href ? `<a class="mono" href="${esc(href)}" target="_blank" rel="noopener" aria-label="Watch ${at} on Twitch">${at}</a>` : `<span class="mono">${at}</span>`}<b>${esc(kindName(s))}</b><span class="dim">${span(s.end - s.start)}</span><span class="got">${mine.map(([c, i]) => `<button type="button" data-n="${c.n}">${clipName(c, i)}</button>`).join("")}</span></li>`; }).join("")}</ol></details>`;
+}
+let mapOpen = false;
+$("#map").addEventListener("toggle", (e) => { if (e.target.matches(".map-list")) mapOpen = e.target.open; }, true);
+$("#map").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kind]"); if (!b) return;
+  only = only === b.dataset.kind ? null : b.dataset.kind;
+  if (only && clipOf(active)?.activity?.kind !== only) openClip(shown()[0].n); else { drawMap(); drawRail(); }
+  $(`#map [data-kind="${b.dataset.kind}"]`)?.focus({ preventScroll: true });
+});
+
 /* ---- source timeline: where every clip sits in the original, drawn to scale ---- */
 function drawMap() {
   const p = cur, off = (p.info || {}).offset || p.clips[0].offset || 0, dur = Math.max((p.media || {}).duration || 0, (p.info || {}).duration && !off ? p.info.duration : 0, ...p.clips.map((c) => c.end));
-  const gap = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find((g) => dur / g <= 9) || 14400, ticks = [];
-  for (let t = Math.ceil(off / gap) * gap; t < off + dur - gap * 0.35; t += gap) ticks.push(`<i style="left:${((t - off) / dur * 100).toFixed(3)}%">${fmt(t)}</i>`);
-  setHTML($("#map"), `<div class="map-head"><span class="label">Source timeline</span><span class="hint">Taller means a higher score</span></div>
-    <div class="map-track">${p.clips.map((c, i) => `<button type="button" data-n="${c.n}" class="seg-clip${c.n === active ? " on" : ""}${c.file ? "" : " wait"}" style="left:${(c.start / dur * 100).toFixed(3)}%;width:${((c.end - c.start) / dur * 100).toFixed(3)}%;--h:${Math.max(24, Math.min(100, c.score))}%" aria-label="${clipName(c, i)}, ${fmt(c.start + off)} to ${fmt(c.end + off)}, score ${c.score}" title="${clipName(c, i)} · ${fmt(c.start + off)}–${fmt(c.end + off)} · score ${c.score}"><span>${c.part || i + 1}</span></button>`).join("")}<b id="map-head"></b></div>
-    <div class="map-rule">${ticks.join("")}</div>`);
+  const sorted = sectionsOf(p).length > 0; const gap = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find((g) => dur / g <= 9) || 14400, ticks = [];
+  for (let t = Math.ceil(off / gap) * gap; t < off + dur - gap * 0.35; t += gap) ticks.push(`<i${(t - off) / dur > 0.84 ? ' class="end"' : ""} style="left:${((t - off) / dur * 100).toFixed(3)}%">${fmt(t)}</i>`);
+  setHTML($("#map"), `<div class="map-head"><span class="label">Source timeline</span><span class="hint">Taller means a higher score</span></div>${sorted ? kindsKey(p) : ""}
+    <div class="map-track">${p.clips.map((c, i) => `<button type="button" data-n="${c.n}" class="seg-clip${c.n === active ? " on" : ""}${c.file ? "" : " wait"}${only && c.activity?.kind !== only ? " off" : ""}" style="left:${(c.start / dur * 100).toFixed(3)}%;width:${((c.end - c.start) / dur * 100).toFixed(3)}%;--h:${Math.max(24, Math.min(100, c.score))}%" aria-label="${clipName(c, i)}, ${fmt(c.start + off)} to ${fmt(c.end + off)}, score ${c.score}" title="${clipName(c, i)} · ${fmt(c.start + off)}–${fmt(c.end + off)} · score ${c.score}"><span>${c.part || i + 1}</span></button>`).join("")}<b id="map-head"></b></div>${sorted ? kindsBand(p, off, dur) : ""}
+    <div class="map-rule">${ticks.join("")}</div>${sorted ? kindsList(p) : ""}`);
   $("#map").dataset.dur = dur; head();
 }
 $("#map").addEventListener("click", (e) => { const b = e.target.closest("[data-n]"); if (b) { openClip(+b.dataset.n); $(`#map [data-n="${active}"]`)?.focus({ preventScroll: true }); } });
@@ -99,20 +139,21 @@ function head() {
 
 /* ---- clip list ---- */
 function drawRail() {
-  const p = cur, clips = p.clips, made = clips.filter((c) => c.file).length, mode = p.settings.mode || "moments";
+  const p = cur, clips = shown(), made = clips.filter((c) => c.file).length, mode = p.settings.mode || "moments";
   const noun = mode === "series" ? "part" : mode === "marathon" ? "long clip" : "clip";
-  $("#p-summary").textContent = made < clips.length ? `${made} of ${clips.length} made` : `${plural(clips.length, noun)}, ${mode === "series" ? "in story order" : "best first"}`;
-  patchCards($("#rail"), clips.map((c, i) => {
+  $("#p-summary").textContent = made < clips.length ? `${made} of ${clips.length} made` : only ? `${clips.length} of ${plural(p.clips.length, noun)}` : `${plural(clips.length, noun)}, ${mode === "series" ? "in story order" : "best first"}`;
+  patchCards($("#rail"), shown().map((c) => {
+    const i = idxOf(c.n);
     const k = `${p.id}:${c.n}`, on = c.n === active;
     return { id: String(c.n), html: `<div class="ritem${on ? " on" : ""}${selected.has(k) ? " picked" : ""}" data-id="${c.n}">
       <button type="button" class="rhit" aria-label="Open ${clipName(c, i)}" ${on ? 'aria-current="true"' : ""}></button>
       <span class="rpic">${c.file ? `<img src="${thumbOf(p, c)}" alt="" loading="lazy">` : `<span class="spinner"></span>`}</span>
-      <span class="rtxt"><span class="row between"><b>${clipName(c, i)}</b><span class="mono">${clipLen(c)}</span></span><span class="q">${esc(c.quote || (c.reasons || [])[0] || "")}</span>
+      <span class="rtxt"><span class="row between"><b>${clipName(c, i)}</b><span class="mono">${clipLen(c)}</span></span>${c.activity ? `<span class="kind"><i class="k-${c.activity.kind}"></i>${esc(kindName(c.activity))}</span>` : ""}<span class="q">${esc(c.quote || (c.reasons || [])[0] || "")}</span>
         <span class="rscore"><i style="width:${Math.min(100, c.score)}%"></i></span></span>
       ${c.file ? `<label class="pick" data-tip="Select"><input type="checkbox" class="sel" data-n="${c.n}" ${selected.has(k) ? "checked" : ""} aria-label="Select ${clipName(c, i)}"></label>` : ""}</div>` };
   }));
   show($("#sel-all"), made > 1);
-  $("#sel-all").textContent = made && selected.size >= made ? "Select none" : "Select all";
+  $("#sel-all").textContent = made && clips.every((c) => !c.file || selected.has(`${p.id}:${c.n}`)) ? "Select none" : "Select all";
 }
 $("#rail").addEventListener("click", (e) => { const b = e.target.closest(".rhit"); if (b) openClip(+b.parentElement.dataset.id); });
 function pick(c, on) {
@@ -122,7 +163,7 @@ function pick(c, on) {
 }
 $("#rail").addEventListener("change", (e) => { if (e.target.matches(".sel")) { pick(clipOf(+e.target.dataset.n), e.target.checked); drawRail(); drawSelBar(); } });
 $("#sel-all").addEventListener("click", () => {
-  const made = cur.clips.filter((c) => c.file), all = selected.size < made.length;
+  const made = shown().filter((c) => c.file), all = made.some((c) => !selected.has(`${cur.id}:${c.n}`));
   made.forEach((c) => pick(c, all)); drawRail(); drawSelBar();
 });
 function drawSelBar() { show($("#selbar"), selected.size); $("#sel-count").textContent = `${selected.size} selected`; }
@@ -222,7 +263,7 @@ function drawPane() {
     const url = (p.info || {}).webpage_url, at = `${fmt(c.start + off)} – ${fmt(c.end + off)}`, f = Object.entries(c.features || {}).filter(([k]) => SIGNAL[k]);
     pane.innerHTML = `${c.quote ? `<blockquote>“${esc(c.quote)}”</blockquote>` : ""}<ul class="reasons">${(c.reasons || []).map((r) => `<li>${icon("check")}${esc(r)}</li>`).join("")}</ul>
       ${f.length ? `<h3 class="label">What it scored on</h3><dl class="signals">${f.map(([k, v]) => `<div><dt>${SIGNAL[k]}</dt><dd><i style="width:${Math.round(Math.min(1, v) * 100)}%"></i></dd><dd class="mono">${Math.round(Math.min(1, v) * 100)}</dd></div>`).join("")}</dl>` : ""}
-      <p class="fact"><span>In the original</span>${url && /youtu/.test(url) ? `<a class="mono" href="${esc(url)}${url.includes("?") ? "&" : "?"}t=${Math.floor(c.start + off)}s" target="_blank" rel="noopener">${at}</a>` : `<span class="mono">${at}</span>`}</p>
+      <p class="fact"><span>In the original</span>${timeLink(url, c.start + off) ? `<a class="mono" href="${esc(timeLink(url, c.start + off))}" target="_blank" rel="noopener">${at}</a>` : `<span class="mono">${at}</span>`}</p>
       ${c.youtube ? `<p class="fact"><span>On YouTube</span><a href="https://www.youtube.com/watch?v=${esc(c.youtube.id)}" target="_blank" rel="noopener">${Number(c.youtube.views).toLocaleString("en")} views${c.youtube.times == null ? "" : `, ${c.youtube.times.toFixed(1)}× your usual`}</a></p>` : ""}
       <p class="hint" id="rate-msg"></p>`;
   } else if (tab === "trim") trimPane(pane, c, off);

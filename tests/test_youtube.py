@@ -40,7 +40,7 @@ def sign_in(c, g, follow=True):
 
 
 def wait_sync():
-    for _ in range(100):
+    for _ in range(600):
         if youtube._read("data.json", None) and not youtube._sync_lock.locked():
             return
         time.sleep(0.05)

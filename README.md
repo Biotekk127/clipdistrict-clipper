@@ -192,6 +192,13 @@ Over 40 minutes, it first finds the promising stretches from the sound and pictu
 *Every word* hears the whole video, *Nothing* makes clips without captions. Fast download turns on by itself for Twitch
 links. To use one part of a stream, fill in "Only use from … to" (for example 1:00:00 to 2:30:00).
 
+**Gaming, reacting or chatting (Twitch only):** the Source timeline on a VOD's page shows what was going on and when:
+*Gaming* (with the game's name), *Reacting* (watching videos or reading posts and pages), *Chatting*, *Out and about*, and
+*Break screen*. Click one to see only its clips, or open the list below for exact times that link to that moment on
+Twitch. Clips are shared out, so a long VOD gives you some of each, and none from break screens. The app works this out
+from a small picture every 15 to 60 seconds, on your computer. The first time, it downloads a free picture model (99 MB).
+It gets about 9 in 10 right; the usual mix-up is between chatting and reacting when the webcam is large.
+
 ## How it picks clips
 
 No AI service. Each second of the video is scored on:

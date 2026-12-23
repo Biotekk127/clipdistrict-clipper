@@ -83,26 +83,28 @@ def segments(playlist: str, base: str, start: float, end: float) -> tuple[list[s
     return out, first
 
 
+def read_piece(ydl, url: str, ask: Callable = lambda url: url) -> bytes:
+    """One file of a Twitch VOD. ask: turns the address into a request, to get only part of the file."""
+    try:
+        return ydl.urlopen(ask(url)).read()
+    except Exception:
+        if "-unmuted" not in url:
+            raise
+        return ydl.urlopen(ask(url.replace("-unmuted", "-muted"))).read()  # sound Twitch removed for copyright
+
+
 def _twitch_part(ydl, info: dict, out: Path, start: float, end: float, exact_cut: bool,
                  on_progress: Callable[[float | None], None] | None) -> None:
     """Part of a Twitch VOD. FFmpeg can't jump to a time in Twitch's newer (fMP4) videos: it reads all the rest of
     the stream and saves an empty file. So get the 10-second pieces the part needs, join them, and cut that."""
-    def read(url: str) -> bytes:
-        try:
-            return ydl.urlopen(url).read()
-        except Exception:
-            if "-unmuted" not in url:
-                raise
-            return ydl.urlopen(url.replace("-unmuted", "-muted")).read()  # sound Twitch removed for copyright
-
-    urls, first = segments(read(info["url"]).decode("utf-8", "replace"), info["url"], start, end)
+    urls, first = segments(read_piece(ydl, info["url"]).decode("utf-8", "replace"), info["url"], start, end)
     if not urls:
         raise DownloadError("The part you chose is after the end of this video.")
     raw = out.with_name(out.stem + ".raw")
     try:
         with raw.open("wb") as f, ThreadPoolExecutor(4) as pool:
             for i in range(0, len(urls), 8):  # a few at a time, so hours of video never sit in memory
-                for piece in pool.map(read, urls[i:i + 8]):
+                for piece in pool.map(lambda u: read_piece(ydl, u), urls[i:i + 8]):
                     f.write(piece)
                 if on_progress:
                     on_progress(min(1.0, (i + 8) / len(urls)))

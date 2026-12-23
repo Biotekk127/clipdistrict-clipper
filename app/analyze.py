@@ -209,19 +209,77 @@ def speech_units(segs: list[dict], db: np.ndarray, lo: float, hi: float) -> list
     return out
 
 
+def activity_seconds(sections: list[dict] | None, lo: float, n: int) -> dict[str, np.ndarray]:
+    """For each kind of activity in a Twitch VOD (see app.sections): 1 for every second it was going on."""
+    out: dict[str, np.ndarray] = {}
+    for s in sections or []:
+        on = out.setdefault(s["kind"], np.zeros(n, dtype=np.float32))
+        on[max(0, int(s["start"] - lo)): max(0, int(math.ceil(s["end"] - lo)))] = 1
+    return {k: v for k, v in out.items() if v.any()}
+
+
+def _shares(on: dict[str, np.ndarray], count: int) -> dict[str, int]:
+    """How many of `count` picks each activity is promised, most common first. A little over half are promised, by
+    time spent, and at least one each; the rest go to the best moments of any kind."""
+    secs = {k: float(v.sum()) for k, v in on.items() if k != "break"}
+    total = sum(secs.values()) or 1.0
+    real = [k for k in sorted(secs, key=lambda k: -secs[k]) if secs[k] >= max(120.0, 0.02 * total)]
+    out: dict[str, int] = {}
+    for k in real:
+        room = count - sum(out.values()) - (len(real) - len(out) - 1)  # keep one for each kind still to come
+        out[k] = max(0, min(max(1, int(0.6 * count * secs[k] / total)), max(1, room), count - sum(out.values())))
+    return out
+
+
+def _choose(cands: list[dict], count: int, gap: float, sections: list[dict] | None, lo: float, n: int) -> list[dict]:
+    """The best clips that don't touch each other. On a sorted Twitch VOD, every activity gets some."""
+    chosen: list[dict] = []
+
+    def fill(ranked: list[dict], want: int) -> None:
+        for c in ranked:
+            if want <= 0 or len(chosen) >= count:
+                return
+            if all(c["end"] + gap <= o["start"] or c["start"] >= o["end"] + gap for o in chosen):
+                chosen.append(c)
+                want -= 1
+
+    on = activity_seconds(sections, lo, n)
+    if len(on) > 1:
+        sums = {k: np.concatenate([[0.0], np.cumsum(v)]) for k, v in on.items()}
+        for c in cands:
+            i0, i1 = int(c["start"] - lo), min(n, max(int(c["start"] - lo) + 1, int(c["end"] - lo)))
+            part = {k: (v[i1] - v[i0]) / (i1 - i0) for k, v in sums.items()}
+            c["activity"] = max(part, key=part.get)
+            if part[c["activity"]] < 0.85:
+                c["score"] -= 0.06  # half game, half something else
+        cands = [c for c in cands if c["activity"] != "break"] or cands
+    ranked = sorted(cands, key=lambda c: -c["score"])
+    if len(on) > 1:
+        for k, want in _shares(on, count).items():
+            fill([c for c in ranked if c["activity"] == k], want)
+        for c in cands:
+            c.pop("activity")
+    fill(ranked, count)
+    return chosen
+
+
 def listen_spans(sig: dict[str, np.ndarray], lo: float, hi: float, width: float, budget: float,
-                 focus: str = "streamer", tune: dict[str, float] | None = None) -> list[tuple[float, float]]:
+                 focus: str = "streamer", tune: dict[str, float] | None = None,
+                 sections: list[dict] | None = None) -> list[tuple[float, float]]:
     """The parts of a long stream worth listening to, from its sound and picture alone: about `budget` seconds in
     windows of `width`. Half goes to the best window of each equal stretch, so a quiet hour still gets heard; the
-    rest goes to the strongest moments anywhere."""
+    rest goes to the strongest moments anywhere. With sections, every activity gets heard and break screens don't."""
     n = sig["db"].size
     w = weights(False, sig.get("heat") is not None, focus, tune)
     score = _smooth(sum(w[k] * sig[k] for k in w).astype(np.float32), 5)
     left = score.copy()
     taken: list[tuple[float, float]] = []
+    on = activity_seconds(sections, lo, n)
+    if "break" in on and not on["break"].all():
+        left[on["break"] > 0] = -1
 
-    def take(a: int, b: int) -> bool:
-        i = a + int(np.argmax(left[a:b]))
+    def take(a: int, b: int, where: np.ndarray | None = None) -> bool:
+        i = a + int(np.argmax(left[a:b] if where is None else np.where(where[a:b] > 0, left[a:b], -1)))
         if left[i] < 0:
             return False
         start = min(max(lo, lo + i - 0.6 * width), max(lo, hi - width))  # more before the moment than after it
@@ -235,6 +293,10 @@ def listen_spans(sig: dict[str, np.ndarray], lo: float, hi: float, width: float,
         a, b = n * k // even, n * (k + 1) // even
         if b > a:
             take(a, b)
+    for k, want in _shares(on, windows).items():
+        have = sum(on[k][min(n - 1, int(a + 0.6 * width - lo))] > 0 for a, _ in taken)
+        while have < want and len(taken) < windows and take(0, n, on[k]):
+            have += 1
     while len(taken) < windows and take(0, n):
         pass
     out: list[list[float]] = []
@@ -285,7 +347,7 @@ def _prepare(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict 
 
 def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None,
                count: int, mn: float, mx: float, focus: str = "streamer",
-               tune: dict[str, float] | None = None) -> list[dict]:
+               tune: dict[str, float] | None = None, sections: list[dict] | None = None) -> list[dict]:
     """Pick whole conversations, not just the loudest seconds.
 
     Every candidate clip starts where someone starts talking after a pause and ends where an exchange
@@ -343,12 +405,7 @@ def pick_clips(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dic
             cands.append({"start": round(start, 2), "end": round(end, 2), "score": base + bonus, "base": base,
                           "peak": lo + i0 + int(np.argmax(win)), "dead": dead})
 
-    chosen: list[dict] = []
-    for c in sorted(cands, key=lambda c: -c["score"]):
-        if all(c["end"] + 2 <= o["start"] or c["start"] >= o["end"] + 2 for o in chosen):
-            chosen.append(c)
-        if len(chosen) >= count:
-            break
+    chosen = _choose(cands, count, 2, sections, lo, n)
 
     return sorted(_describe(chosen, sig, lo, transcript, P), key=lambda c: -c["score"])
 
@@ -445,7 +502,8 @@ def _payoff_ok(P: dict, lo: float, start: float, end: float) -> float:
 
 def pick_marathon(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: dict | None, count: int,
                   max_len: float = SHORTS_MAX, focus: str = "streamer",
-                  tune: dict[str, float] | None = None, trims_pauses: bool = True) -> list[dict]:
+                  tune: dict[str, float] | None = None, trims_pauses: bool = True,
+                  sections: list[dict] | None = None) -> list[dict]:
     """Long clips (1 minute up to max_len) that keep people watching: several big moments spread through, no
     dead patches, starting right where the action starts, never cut mid-sentence."""
     P = _prepare(sig, lo, hi, transcript, focus, tune)
@@ -458,12 +516,7 @@ def pick_marathon(sig: dict[str, np.ndarray], lo: float, hi: float, transcript: 
     cands = _marathon_cands(P, S, lo, hi, mn, mx, pref, trims_pauses, need=mn)
     if not cands:  # a short video with long pauses: the longest clip it holds, even if under a minute once trimmed
         cands = _marathon_cands(P, S, lo, hi, mn, mx, pref, trims_pauses, need=min(mn, 30.0))
-    chosen: list[dict] = []
-    for c in sorted(cands, key=lambda c: -c["score"]):
-        if all(c["end"] + 10 <= o["start"] or c["start"] >= o["end"] + 10 for o in chosen):
-            chosen.append(c)
-        if len(chosen) >= count:
-            break
+    chosen = _choose(cands, count, 10, sections, lo, P["n"])
     for c in chosen:
         info = c.pop("info")
         c["kind"] = "marathon"
